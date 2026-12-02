@@ -282,7 +282,16 @@ static void chunk_pack(Slot *s, const uint8_t *base, uint64_t size, uint32_t ind
     char vec[CHUNK_BYTES / 4096];
     /* Untouched anonymous pages are neither resident nor paged out. A file's page can be written back and dropped, and
        then looks the same while it holds data: file-backed RAM is read whole. */
+#if defined(__APPLE__)
     int have_vec = use_mincore && mincore((void *)(base + from), (size_t)pages * PAGE, vec) == 0;
+#else
+    /* MiTahoe (Android port): Linux's mincore cannot tell a page never touched from one in zram swap, and
+       skipping a swapped page would lose guest memory. Every page is looked at; zero pages are still skipped. */
+    int have_vec = 0;
+    (void)use_mincore;
+#define MINCORE_INCORE 1
+#define MINCORE_PAGED_OUT 0
+#endif
     for (uint32_t i = 0; i < pages; i++) {
         const uint8_t *pg = base + from + (uint64_t)i * PAGE;
         if (have_vec) {

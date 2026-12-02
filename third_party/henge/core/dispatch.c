@@ -1,4 +1,7 @@
 #include "dispatch.h"
+#ifdef MITAHOE_HOSTEMU
+#include "mitahoe_hostemu.h"
+#endif
 
 #include <mach/mach.h>
 #include <mach/mach_time.h>
@@ -403,6 +406,10 @@ static uint32_t helper(HvCpu *cpu, const HvHelperInfo *info_in) {
         return 1;
     case HV_OP_WFE:
         return wfe(cpu);
+#ifdef MITAHOE_HOSTEMU
+    case HV_OP_HOSTEMU:
+        return mitahoe_hostemu_exec(cpu, info->insn, info->pc);
+#endif
     case HV_OP_UNDEF:
     default:
         hv_raise_undef(cpu, info->pc);

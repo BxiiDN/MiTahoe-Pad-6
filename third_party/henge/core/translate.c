@@ -1,4 +1,7 @@
 #include "translate.h"
+#ifdef MITAHOE_HOSTEMU
+#include "mitahoe_hostemu.h"
+#endif
 
 #include <string.h>
 #include <stdlib.h>
@@ -1164,7 +1167,14 @@ static void translate_mem(Emit *e, uint32_t insn, uint64_t pc) {
         if (rmw) out = (out & ~(0x1fu << 16)) | rs << 16;
         break;
     }
+#ifdef MITAHOE_HOSTEMU
+    uint32_t rcpc2_ext = 0;
+    out = mitahoe_hostemu_rcpc2(out, &rcpc2_ext); /* LDAPUR/STLUR as LDAPR/STLR on a host without LRCPC2 */
     put(e, out);
+    if (rcpc2_ext) put(e, rcpc2_ext);
+#else
+    put(e, out);
+#endif
 
     if (rmw) {
         if (rs_stolen && op.kind == HV_MEM_CAS) put(e, STR_X(rs, 28, slot_of(op.rs)));
@@ -1568,6 +1578,17 @@ static int is_fp_insn(uint32_t insn) {
 /* Returns 1 if the instruction ends the block. */
 static int translate_one(Emit *e, uint32_t insn, uint64_t pc) {
     HvInsnKind kind = hv_classify(insn);
+#ifdef MITAHOE_HOSTEMU
+    /* MiTahoe: Apple-silicon instructions this host lacks run in C (before FPOFF, which the helper's FP use would not see). */
+    if (mitahoe_hostemu_wants(insn)) {
+        if ((e->flags & HV_BLOCK_FPOFF) && is_fp_insn(insn)) {
+            put_helper(e, pc, insn, HV_OP_FPTRAP);
+            return 1;
+        }
+        put_helper(e, pc, insn, HV_OP_HOSTEMU);
+        return 0;
+    }
+#endif
     if ((e->flags & HV_BLOCK_FPOFF) && kind != HV_INSN_UNDEFINED && is_fp_insn(insn)) {
         put_helper(e, pc, insn, HV_OP_FPTRAP);
         return 1;
@@ -1712,6 +1733,16 @@ static int translate_one(Emit *e, uint32_t insn, uint64_t pc) {
             else put_branch_exit(e, pc + 4, 0);
             return 1;
         }
+#ifdef MITAHOE_HOSTEMU
+        {
+            uint32_t rw[2];
+            int nrw = mitahoe_hostemu_rewrite(insn, rw); /* SB, DSB nXS on a host without them */
+            if (nrw) {
+                for (int k = 0; k < nrw; k++) put(e, rw[k]);
+                return 0;
+            }
+        }
+#endif
         put(e, insn); /* DSB, DMB, SB */
         return 0;
     }
@@ -1841,6 +1872,9 @@ static void plan_groups(Emit *e, const uint32_t *code, uint32_t max, uint64_t va
         if (i > 0 && (va + 4ull * i == e->m->stop_pc || va + 4ull * i == e->m->stop_pc2)) break;
         HvInsnKind kind = hv_classify(insn);
         if ((e->flags & HV_BLOCK_FPOFF) && kind != HV_INSN_UNDEFINED && is_fp_insn(insn)) break;
+#ifdef MITAHOE_HOSTEMU
+        if (mitahoe_hostemu_wants(insn)) break; /* a helper call: no group spans it */
+#endif
         if (kind == HV_INSN_COPY && (insn & 0xfffff01fu) == 0xd503201fu) continue; /* hints (NOP, BTI): no register */
         if (kind == HV_INSN_COPY || kind == HV_INSN_PCREL || kind == HV_INSN_LOAD_LITERAL) {
             KILL(insn);
