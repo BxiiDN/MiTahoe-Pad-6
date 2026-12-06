@@ -66,6 +66,8 @@ object NativeBridge {
     @JvmStatic external fun shareFolder(folder: String, socketPath: String)
 
     // GPU: driver to load, AIR disassembler, translator's temporary directory (read when the machine's GPU starts)
+    /** 0 powersave (little cores), 1 balanced (big cores), 2 performance (big cores, highest priority). */
+    @JvmStatic external fun setPerfMode(mode: Int)
     @JvmStatic external fun setGpuEnv(icdPath: String?, llvmDisPath: String?, tmpDir: String?)
 
     // Display (Vulkan swapchain on the Surface)

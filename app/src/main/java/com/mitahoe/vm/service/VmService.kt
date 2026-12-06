@@ -168,9 +168,12 @@ class VmService : Service() {
             if (s.logToFile) NativeBridge.setLogFile(s.logFile.path)
             NativeBridge.setJitCacheMb(s.jitCacheMb)
             NativeBridge.setDisplay(vm.width, vm.height, 0, 0)
+            NativeBridge.setPerfMode(perfModeCode(vm.perfMode))
             val tmp = java.io.File(context.cacheDir, "metal2vulkan").apply { mkdirs() }
             NativeBridge.setGpuEnv(s.driverPath(vm.gpuDriver), s.llvmDis.takeIf { it.isFile }?.path, tmp.path)
         }
+
+        fun perfModeCode(mode: String) = when (mode) { "powersave" -> 0; "performance" -> 2; else -> 1 }
 
         fun ramFor(context: Context, vm: VmConfig): Long {
             val safe = HostLimits.safeGuestRamMb(context, AppSettings(context).jitCacheMb)

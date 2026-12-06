@@ -21,6 +21,7 @@
 #include "henge-vm.h"
 #include "mitahoe_hostemu.h"
 #include "mitahoe_lse2.h"
+#include "mitahoe_perf.h"
 #include "mitahoe_native.h"
 #include "vk/mt_vulkan.h"
 
@@ -313,9 +314,14 @@ JNIEXPORT jstring JNICALL FN(vmStats)(JNIEnv *env, jclass cls) {
     for (int i = 0; i < MITAHOE_FEAT_COUNT; i++)
         n += snprintf(s + n, 4096 - (size_t)n, "%s\"%s\":%llu", i ? "," : "", mitahoe_hostemu_feature_name(i), (unsigned long long)emu[i]);
     /* Unaligned atomics inside 16 bytes the engine performed for the guest (LSE2). */
-    snprintf(s + n, 4096 - (size_t)n, ",\"LSE2\":%llu}}", (unsigned long long)mitahoe_lse2_fixups());
+    n += snprintf(s + n, 4096 - (size_t)n, ",\"LSE2\":%llu},\"perf\":", (unsigned long long)mitahoe_lse2_fixups());
+    n += mitahoe_perf_describe(s + n, 4096 - (size_t)n - 2);
+    snprintf(s + n, 4096 - (size_t)n, "}");
     return jstr_free(env, s);
 }
+
+/* 0 powersave, 1 balanced, 2 performance: where the guest's CPU threads run and at what priority. */
+JNIEXPORT void JNICALL FN(setPerfMode)(JNIEnv *env, jclass cls, jint mode) { (void)env; (void)cls; mitahoe_perf_set_mode(mode); }
 
 /* ---- Input ---------------------------------------------------------------- */
 

@@ -1,5 +1,6 @@
 #ifdef __ANDROID__
 #include "mitahoe_lse2.h"
+#include "mitahoe_perf.h"
 #endif
 #include "vm.h"
 #include "pvg_lite.h"
@@ -402,6 +403,9 @@ void hv_vm_prepare_cpu_thread(void) {
 /* iOS parks default-QoS threads on efficiency cores readily; the guest's CPUs are what the user waits on. */
 void hv_vm_cpu_qos(void) {
     hv_vm_prepare_cpu_thread();
+#ifdef __ANDROID__
+    mitahoe_perf_vcpu_thread(); /* cores and priority by the performance mode */
+#endif
     /* HV_QOS=ui|init|default (testing): the class the guest's CPUs run at. */
     const char *q = getenv("HV_QOS");
 #if TARGET_OS_IPHONE

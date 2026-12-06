@@ -141,7 +141,9 @@ class MacScreenActivity : Activity(), SurfaceHolder.Callback {
 
     // ---- Surface ----------------------------------------------------------------------
     override fun surfaceCreated(holder: SurfaceHolder) {
-        val hz = vm?.refreshHz ?: 60
+        // Power saving also halves the screen's refresh: fewer frames to copy and present.
+        val hz = (vm?.refreshHz ?: 60).let { if (vm?.perfMode == "powersave") minOf(it, 30) else it }
+        if (vm?.perfMode == "balanced" && Build.VERSION.SDK_INT >= 24) window.setSustainedPerformanceMode(true)
         if (Build.VERSION.SDK_INT >= 30) holder.surface.setFrameRate(hz.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
         // The swapchain always goes through Android's own Vulkan loader, which implements ANativeWindow presentation
         // for whichever driver is installed; an ICD loaded directly (Turnip) runs the guest's GPU work, not this.
