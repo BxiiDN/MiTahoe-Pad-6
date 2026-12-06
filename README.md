@@ -22,11 +22,15 @@ Gratis, open source (GPL-2.0-or-later), tanpa iklan, akun, langganan, root, clou
 | GPU | Perangkat PVG (driver `AppleParavirtGPU` macOS) → [pvg-vulkan + metal2vulkan](docs/GPU.md) (AIR→SPIR-V, render/compute/blit) → Vulkan; Mesa Turnip bawaan atau driver Qualcomm | Lulus uji CI di lavapipe (draw + compute + readback piksel); **belum diuji di Adreno 650** |
 | Tampilan | Swapchain Vulkan di `ANativeWindow`, framebuffer boot iBoot/kernel | Diimplementasikan |
 | KVM | Dideteksi; Xiaomi Pad 6 stok tidak mengizinkannya (EL2 milik hypervisor Qualcomm) | JIT dipakai |
-| Aplikasi | Kotlin + Jetpack Compose, 10 menu, foreground service, unduhan IPSW resume/verifikasi, impor QCOW2, mode performa | APK dibangun CI; belum diuji di perangkat |
+| Jaringan | NAT virtual libslirp 4.9.1 (dibangun CI untuk Android), DNS guest lewat resolver Android | Terkompilasi; belum diuji dengan macOS |
+| Audio | AAudio: speaker dan mikrofon (stream input virtio-snd) | Terkompilasi; probe di Diagnostics |
+| Penyimpanan | Disk raw sparse atau QCOW2 langsung, snapshot copy-on-write, ukuran bebas | Lulus CI (uji model + `qemu-img check`) |
+| Diagnostics | Run All Diagnostics + Export Report: CPU, JIT, MMU, SMP, LSE2, Vulkan, Metal/GPU, installer, input, audio, jaringan, penyimpanan | Terkompilasi; menunggu laporan dari tablet |
+| Aplikasi | Kotlin + Jetpack Compose, foreground service, unduhan IPSW resume/verifikasi, instalasi otomatis atau manual, impor QCOW2, mode performa | APK dibangun CI; belum diuji di perangkat |
 
 ## Mulai cepat
 1. Pasang `MiTahoe-arm64-v8a.apk` dari [Releases](../../releases) (alpha) atau artefak GitHub Actions.
-2. **Diagnostics** → jalankan *all*: suite uji instruksi Henge (native vs JIT) di tablet Anda. Kirimkan laporannya (Save report) bila ada yang gagal.
+2. **Diagnostics** → **Run All Diagnostics**, lalu **Export Report** dan kirimkan file JSON-nya (tersimpan juga di Download/MiTahoe).
 3. **Download macOS** → Tahoe dari katalog Apple → **Create Virtual Machine** (profil Pad 6) → **Install macOS**.
 
 Detail: [INSTALL](docs/INSTALL.md) · Build: [BUILDING](docs/BUILDING.md) · Arsitektur: [ARCHITECTURE](docs/ARCHITECTURE.md) ·
