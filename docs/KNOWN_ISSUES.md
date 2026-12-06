@@ -11,6 +11,5 @@
 6. **QCOW2** belum didukung (disk raw sparse saja). Import QCOW2 perlu konversi.
 7. **Snapshot** = salin disk sparse + state; tidak ada copy-on-write (f2fs tidak mendukung reflink).
 8. **Setelah instalasi selesai, tutup dan buka ulang aplikasi** sebelum boot (sesi installer Henge memegang perangkat USB virtual).
-9. **Proyek Android belum pernah dikompilasi**: lingkungan pengembangan tidak punya akses ke Google Maven/SDK. CI GitHub Actions
-   akan menjadi kompilasi pertama; kesalahan Kotlin/CMake mungkin masih ada.
+9. **APK CI ditandatangani kunci debug baru tiap build** sampai secret kunci rilis diset; memperbarui antar-build perlu uninstall.
 10. Shared folder dan clipboard memakai mekanisme Henge (butuh agen di guest); belum diuji.

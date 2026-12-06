@@ -73,6 +73,21 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk out/MiTahoe-arm64-v8a.apk
           sha256sum out/MiTahoe-arm64-v8a.apk | tee out/MiTahoe-arm64-v8a.apk.sha256
           unzip -l out/MiTahoe-arm64-v8a.apk | grep -E "lib/arm64-v8a/libmitahoe.so"
+      - name: Check the native library
+        run: |
+          RE=$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf
+          NM=$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm
+          unzip -o -q out/MiTahoe-arm64-v8a.apk lib/arm64-v8a/libmitahoe.so -d check
+          SO=check/lib/arm64-v8a/libmitahoe.so
+          $RE -d $SO | grep NEEDED
+          # only Android's own libraries
+          ! $RE -d $SO | grep NEEDED | grep -vE "\[(libandroid|liblog|libz|libdl|libm|libc)\.so\]"
+          # every Kotlin external has its JNI function
+          for f in $(grep -oE "external fun [a-zA-Z]+" app/src/main/java/com/mitahoe/vm/engine/NativeBridge.kt | cut -d' ' -f3); do
+            $NM -D --defined-only $SO | grep -q " Java_com_mitahoe_vm_engine_NativeBridge_${f}$" || { echo "missing JNI: $f"; exit 1; }
+          done
+          echo "JNI functions: $($NM -D --defined-only $SO | grep -c Java_com_mitahoe)"
+          $RE -l $SO | grep -m1 LOAD
       - uses: actions/upload-artifact@v4
         with:
           name: MiTahoe-arm64-v8a
