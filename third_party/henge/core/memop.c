@@ -7,6 +7,19 @@
 #include "machine.h"
 #include "mmu.h"
 
+/* MiTahoe: FEAT_LSE2. macOS is built for Apple silicon, where an atomic, load-acquire or store-release
+   whose bytes stay inside one 16-byte-aligned block may be unaligned and is still single-copy atomic.
+   Without this, the guest took an alignment fault there. The access is done with a compare-and-swap on
+   the aligned block (port/src/lse2_emu.c); exclusives and CASP still need natural alignment, as with LSE2. */
+#if __has_include("mitahoe_lse2.h")
+#include "mitahoe_lse2.h"
+#define HV_LSE2 1
+#else
+#define HV_LSE2 0
+#endif
+/* An access that may go ahead though it is not naturally aligned. */
+static inline int lse2_unaligned_ok(uint64_t va, uint32_t bytes) { return HV_LSE2 && (va & 15) + bytes <= 16; }
+
 /* Decoding follows the "Loads and Stores" encoding index of the Arm ARM. */
 
 static inline int64_t sext(uint64_t v, int bits) {
@@ -461,12 +474,24 @@ static uint64_t atomic_result(int aop, int size, uint64_t old, uint64_t s) {
 static int do_atomic(HvCpu *cpu, const HvMemOp *op, uint64_t va, int el, uint64_t pc) {
     int size = op->size;
     uint32_t bytes = 1u << size;
-    if (va & (bytes - 1)) return alignment_fault(cpu, va, 1, pc);
+    int unaligned = (va & (bytes - 1)) != 0;
+    if (unaligned && !lse2_unaligned_ok(va, bytes)) return alignment_fault(cpu, va, 1, pc);
     void *host;
     uint64_t pa;
     if (rmw_target(cpu, va, bytes, el, pc, &host, &pa)) return 1;
     uint64_t mask = size == 3 ? ~0ull : (1ull << (8 << size)) - 1;
     uint64_t old, s = gpr(cpu, op->rs);
+#if HV_LSE2
+    if (unaligned && host) {
+        if (op->kind == HV_MEM_CAS) {
+            set_gpr(cpu, op->rs, mitahoe_lse2_access(host, bytes, MITAHOE_LSE2_CAS, 0, s, gpr(cpu, op->rt)));
+        } else {
+            old = mitahoe_lse2_access(host, bytes, MITAHOE_LSE2_RMW, op->atomic_op, s, 0);
+            set_gpr(cpu, op->rt, old & mask);
+        }
+        return 0;
+    }
+#endif
     if (op->kind == HV_MEM_CAS) {
         uint64_t desired = gpr(cpu, op->rt) & mask;
         if (host) {
@@ -693,7 +718,30 @@ int hv_mem_emulate(HvCpu *cpu, uint32_t insn, uint64_t pc) {
         rc = do_vector(cpu, &op, va, el, pc);
         break;
     default: {
-        if (op.align && (va & (op.bytes - 1))) return alignment_fault(cpu, va, op.store, pc);
+        if (op.align && (va & (op.bytes - 1))) {
+            if (op.kind != HV_MEM_ORDERED || !lse2_unaligned_ok(va, op.bytes)) return alignment_fault(cpu, va, op.store, pc);
+#if HV_LSE2
+            /* LDAR/LDAPR/LDAPUR/STLR/STLUR inside 16 bytes: one atomic access of the block that holds it. */
+            void *host = NULL;
+            uint64_t pa;
+            if (op.store) {
+                if (rmw_target(cpu, va, op.bytes, el, pc, &host, &pa)) return 1;
+            } else {
+                uint32_t fsc = hv_mmu_access(cpu, va, HV_ACC_READ, el, &pa);
+                if (fsc) {
+                    hv_raise_abort(cpu, 0, va, fsc, 0, fsc >= 0x14 && fsc <= 0x17, pc);
+                    return 1;
+                }
+                host = hv_phys_ptr(cpu->m, pa, op.bytes);
+            }
+            if (host) {
+                if (op.store) mitahoe_lse2_access(host, op.bytes, MITAHOE_LSE2_STORE, 0, 0, gpr(cpu, op.rt));
+                else set_gpr(cpu, op.rt, extend(mitahoe_lse2_access(host, op.bytes, MITAHOE_LSE2_LOAD, 0, 0, 0), &op));
+                return 0;
+            }
+            /* A device: no atomicity to keep. The plain access below does it. */
+#endif
+        }
         int pair = op.kind == HV_MEM_PAIR;
         uint32_t esize = 1u << op.size;
         uint8_t buf[32] = {0};

@@ -86,52 +86,60 @@ static uint64_t atomic_op(unsigned op, unsigned bytes, uint64_t old, uint64_t s)
     }
 }
 
+uint64_t mitahoe_lse2_access(void *host, unsigned bytes, int kind, unsigned op, uint64_t s, uint64_t t) {
+    uintptr_t addr = (uintptr_t)host;
+    Block block = {.wide = (addr & 7) + bytes > 8};
+    block.p = (void *)(addr & ~(uintptr_t)(block.wide ? 15 : 7));
+    unsigned off = (unsigned)(addr & (block.wide ? 15 : 7));
+    uint64_t mask = bytes == 8 ? ~0ull : (1ull << (bytes * 8)) - 1;
+    uint64_t prev;
+    u128 old = block_load(block);
+    switch (kind) {
+    case MITAHOE_LSE2_LOAD:
+        prev = get_bytes(old, off, bytes);
+        break;
+    case MITAHOE_LSE2_STORE:
+        while (!block_cas(block, &old, put_bytes(old, off, bytes, t & mask))) {}
+        prev = 0;
+        break;
+    case MITAHOE_LSE2_RMW:
+        for (;;) {
+            prev = get_bytes(old, off, bytes);
+            if (block_cas(block, &old, put_bytes(old, off, bytes, atomic_op(op, bytes, prev, s)))) break;
+        }
+        break;
+    default: /* CAS: compare with s, store t if equal */
+        for (;;) {
+            prev = get_bytes(old, off, bytes);
+            if (prev != (s & mask)) break; /* no store: the one atomic read was the access */
+            if (block_cas(block, &old, put_bytes(old, off, bytes, t & mask))) break;
+        }
+        break;
+    }
+    __atomic_fetch_add(&fixups, 1, __ATOMIC_RELAXED);
+    return prev;
+}
+
 int mitahoe_lse2_emulate(uint32_t insn, uint64_t regs[32], uint64_t sp) {
     unsigned rt = insn & 31, rn = (insn >> 5) & 31, rs = (insn >> 16) & 31;
     unsigned bytes = 1u << (insn >> 30);
-    enum { LOAD, STORE, RMW, CAS } kind;
+    int kind;
     unsigned op = 0;
-    if ((insn & 0x3ffffc00u) == 0x08dffc00u || (insn & 0x3ffffc00u) == 0x38bfc000u) kind = LOAD;   /* LDAR, LDAPR */
-    else if ((insn & 0x3ffffc00u) == 0x089ffc00u) kind = STORE;                                   /* STLR */
-    else if ((insn & 0x3f200c00u) == 0x38200000u && ((insn >> 12) & 0xf) <= 8) {                   /* LD<op>, SWP */
-        kind = RMW;
+    if ((insn & 0x3ffffc00u) == 0x08dffc00u || (insn & 0x3ffffc00u) == 0x38bfc000u) kind = MITAHOE_LSE2_LOAD; /* LDAR, LDAPR */
+    else if ((insn & 0x3ffffc00u) == 0x089ffc00u) kind = MITAHOE_LSE2_STORE;                                 /* STLR */
+    else if ((insn & 0x3f200c00u) == 0x38200000u && ((insn >> 12) & 0xf) <= 8) {                              /* LD<op>, SWP */
+        kind = MITAHOE_LSE2_RMW;
         op = (insn >> 12) & 0xf; /* o3:opc; 8 is SWP */
-    } else if ((insn & 0x3fa07c00u) == 0x08a07c00u) kind = CAS;                                    /* CAS{A}{L}{B,H} */
+    } else if ((insn & 0x3fa07c00u) == 0x08a07c00u) kind = MITAHOE_LSE2_CAS;                                 /* CAS{A}{L}{B,H} */
     else return 0;
 
     uint64_t addr = rn == 31 ? sp : regs[rn];
     if ((addr & 15) + bytes > 16) return 0; /* crosses 16 bytes: LSE2 does not cover it */
-    Block block = {.wide = (addr & 7) + bytes > 8};
-    block.p = (void *)(uintptr_t)(addr & ~(uint64_t)(block.wide ? 15 : 7));
-    unsigned off = (unsigned)(addr & (block.wide ? 15 : 7));
-    uint64_t mask = bytes == 8 ? ~0ull : (1ull << (bytes * 8)) - 1;
     uint64_t xs = rs == 31 ? 0 : regs[rs], xt = rt == 31 ? 0 : regs[rt];
-
-    if (kind == LOAD) {
-        uint64_t v = get_bytes(block_load(block), off, bytes);
-        if (rt != 31) regs[rt] = v;
-    } else if (kind == STORE) {
-        u128 old = block_load(block);
-        while (!block_cas(block, &old, put_bytes(old, off, bytes, xt & mask))) {}
-    } else if (kind == RMW) {
-        u128 old = block_load(block);
-        uint64_t prev;
-        for (;;) {
-            prev = get_bytes(old, off, bytes);
-            if (block_cas(block, &old, put_bytes(old, off, bytes, atomic_op(op, bytes, prev, xs)))) break;
-        }
-        if (rt != 31) regs[rt] = prev; /* the old value; W forms zero-extend, as bytes < 8 already are */
-    } else { /* CAS Rs, Rt, [Xn]: compare with Rs, store Rt if equal; Rs gets the old value */
-        u128 old = block_load(block);
-        uint64_t prev;
-        for (;;) {
-            prev = get_bytes(old, off, bytes);
-            if (prev != (xs & mask)) break; /* no store: the one atomic read was the access */
-            if (block_cas(block, &old, put_bytes(old, off, bytes, xt & mask))) break;
-        }
+    uint64_t prev = mitahoe_lse2_access((void *)(uintptr_t)addr, bytes, kind, op, kind == MITAHOE_LSE2_STORE ? 0 : xs, xt);
+    if (kind == MITAHOE_LSE2_CAS) {
         if (rs != 31) regs[rs] = prev;
-    }
-    __atomic_fetch_add(&fixups, 1, __ATOMIC_RELAXED);
+    } else if (kind != MITAHOE_LSE2_STORE && rt != 31) regs[rt] = prev; /* W forms zero-extend, as bytes < 8 already are */
     return 1;
 }
 
