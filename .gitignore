@@ -7,3 +7,6 @@ local.properties
 out/
 *.jks
 *.keystore
+app/src/main/jniLibs/
+cargo-target/
+gpu-bin/

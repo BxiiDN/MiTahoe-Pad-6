@@ -18,6 +18,7 @@ set(HTP ${HENGE}/third_party)
 set(PORT ${CMAKE_CURRENT_SOURCE_DIR}/port)
 set(NATIVE ${CMAKE_CURRENT_SOURCE_DIR}/native)
 set(GEN ${CMAKE_CURRENT_SOURCE_DIR}/selftest/gen)
+set(MEDFA ${ROOT}/third_party/medfa12)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_EXTENSIONS ON)
@@ -88,6 +89,9 @@ restore_part(r_curl SRCS ${PORT}/src/curl_shim_android.c)
 # ---- The engine ---------------------------------------------------------------
 file(GLOB CORE_SRC ${HENGE}/core/*.c)
 file(GLOB DEV_SRC ${HENGE}/devices/*.c)
+# Apple's paravirtual GPU: Henge's pvg_lite.c (Metal replay on iOS) is replaced by native/pvg_medfa.c, the same
+# API on medfa12's pvg-vulkan device (Metal on Vulkan).
+list(REMOVE_ITEM DEV_SRC ${HENGE}/devices/pvg_lite.c)
 set(ENGINE_SRC
     ${CORE_SRC} ${DEV_SRC}
     ${HENGE}/host/disk.c ${HENGE}/host/hvsparse.c ${HENGE}/host/dt_fixup.c ${HENGE}/host/snapshot.c
@@ -96,9 +100,10 @@ set(ENGINE_SRC
     ${PORT}/src/mach_compat.c ${PORT}/src/jit_region_android.c ${PORT}/src/dispatch_compat.c
     ${PORT}/src/posix_compat.c ${PORT}/src/commoncrypto_mbedtls.c ${PORT}/src/host_stubs_android.c
     ${PORT}/src/henge_android_jit.c ${PORT}/src/hostemu.c ${PORT}/src/enter_elf.S
-    ${NATIVE}/pvg_vulkan.c)
+    ${NATIVE}/pvg_medfa.c)
 add_library(engine OBJECT ${ENGINE_SRC})
 target_include_directories(engine PUBLIC
+    ${MEDFA}/pvg-vulkan/crates/pvg-vulkan/include
     ${PORT}/compat ${PORT}/include ${HENGE}/core ${HENGE}/host ${HENGE}/devices ${HENGE}/ios/Henge/Native ${NATIVE}
     ${ROOT}/third_party/blocksruntime ${HTP}/mbedtls/include ${HTP}
     PRIVATE ${RESTORE_INC})
@@ -126,6 +131,33 @@ target_compile_options(selftest PRIVATE
     # is what the native half of each test finds out.
     $<$<COMPILE_LANGUAGE:ASM>:-march=armv8.5-a+sha3+fp16fml+fp16+sb+flagm>)
 
+# ---- pvg-vulkan (Rust): the GPU device, Metal on Vulkan, AIR -> SPIR-V -----------
+find_program(CARGO cargo HINTS $ENV{HOME}/.cargo/bin REQUIRED)
+if(DEFINED ENV{CARGO_TARGET_DIR})
+    set(CARGO_DIR $ENV{CARGO_TARGET_DIR})
+else()
+    set(CARGO_DIR ${CMAKE_BINARY_DIR}/cargo)
+endif()
+set(PVG_RS_LIB ${CARGO_DIR}/aarch64-linux-android/release/libpvg_vulkan.a)
+set(RUST_LINKER ${ANDROID_TOOLCHAIN_ROOT}/bin/aarch64-linux-android${ANDROID_PLATFORM_LEVEL}-clang)
+add_custom_target(pvg_vulkan_rs
+    COMMAND ${CMAKE_COMMAND} -E env
+        CARGO_TARGET_DIR=${CARGO_DIR}
+        CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=${RUST_LINKER}
+        CC_aarch64_linux_android=${RUST_LINKER}
+        AR_aarch64_linux_android=${CMAKE_AR}
+        CARGO_PROFILE_RELEASE_LTO=thin
+        CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8
+        ${CARGO} build --release --locked --target aarch64-linux-android
+            --manifest-path ${MEDFA}/pvg-vulkan/Cargo.toml -p pvg-vulkan
+            --no-default-features --features backend-vulkan
+    BYPRODUCTS ${PVG_RS_LIB}
+    WORKING_DIRECTORY ${MEDFA}/pvg-vulkan
+    COMMENT "cargo: pvg-vulkan + metal2vulkan for aarch64-linux-android"
+    USES_TERMINAL VERBATIM)
+add_library(pvg_vulkan STATIC IMPORTED)
+set_target_properties(pvg_vulkan PROPERTIES IMPORTED_LOCATION ${PVG_RS_LIB})
+
 # ---- The app's library ---------------------------------------------------------
 add_library(mitahoe SHARED
     ${NATIVE}/jni_bridge.c ${NATIVE}/host_probe.c ${NATIVE}/selftest.c ${NATIVE}/disk_tools.c ${NATIVE}/bootrom.c
@@ -137,5 +169,7 @@ add_library(mitahoe SHARED
 target_include_directories(mitahoe PRIVATE $<TARGET_PROPERTY:engine,INTERFACE_INCLUDE_DIRECTORIES> ${NATIVE})
 target_compile_definitions(mitahoe PRIVATE MITAHOE_HOSTEMU)
 target_compile_options(mitahoe PRIVATE -include ${PORT}/compat/mitahoe_compat.h -fblocks -Wall)
-target_link_libraries(mitahoe PRIVATE zip lzfse mbedtls_all blocksruntime ZLIB::ZLIB android log dl m)
+add_dependencies(mitahoe pvg_vulkan_rs)
+# Rust's std for Android needs these from the NDK (cargo --print native-static-libs).
+target_link_libraries(mitahoe PRIVATE pvg_vulkan zip lzfse mbedtls_all blocksruntime ZLIB::ZLIB android log dl m unwind)
 target_link_options(mitahoe PRIVATE -Wl,--no-undefined -Wl,-z,max-page-size=16384)

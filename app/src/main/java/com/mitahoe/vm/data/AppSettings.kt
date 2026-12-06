@@ -33,8 +33,22 @@ class AppSettings(private val context: Context) {
             d.listFiles()?.firstOrNull { it.name.endsWith(".so") }?.let { d.name to it.path }
         }?.toMap() ?: emptyMap()
 
-    /** null: the system's Vulkan (Qualcomm's Adreno driver). */
-    fun driverPath(name: String): String? = if (name == "system") null else drivers()[name]
+    private val nativeDir: String get() = context.applicationInfo.nativeLibraryDir
+
+    /** Mesa Turnip built for Adreno 6xx by CI and shipped in the APK (MIT), if this build has it. */
+    val bundledTurnip: java.io.File get() = java.io.File(nativeDir, "libvulkan_freedreno.so")
+    /** The AIR bitcode disassembler metal2vulkan runs (LLVM, Apache-2.0 WITH LLVM-exception). */
+    val llvmDis: java.io.File get() = java.io.File(nativeDir, "libllvmdis.so")
+
+    /** "turnip" (bundled), "system" (Qualcomm through libvulkan.so) or an imported driver's name. null: system. */
+    fun driverPath(name: String): String? = when (name) {
+        "system" -> null
+        "turnip" -> bundledTurnip.takeIf { it.isFile }?.path
+        else -> drivers()[name]
+    }
+
+    /** The default: bundled Turnip (Vulkan 1.3 on Adreno 650) when present; Qualcomm's driver reports 1.1, below what the GPU path needs. */
+    val defaultDriver: String get() = if (bundledTurnip.isFile) "turnip" else "system"
 
     val logFile: File get() = File(context.getExternalFilesDir(null) ?: context.filesDir, "mitahoe.log")
     val reportsDir: File get() = File(context.getExternalFilesDir(null) ?: context.filesDir, "reports").apply { mkdirs() }

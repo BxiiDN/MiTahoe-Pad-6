@@ -168,6 +168,8 @@ class VmService : Service() {
             if (s.logToFile) NativeBridge.setLogFile(s.logFile.path)
             NativeBridge.setJitCacheMb(s.jitCacheMb)
             NativeBridge.setDisplay(vm.width, vm.height, 0, 0)
+            val tmp = java.io.File(context.cacheDir, "metal2vulkan").apply { mkdirs() }
+            NativeBridge.setGpuEnv(s.driverPath(vm.gpuDriver), s.llvmDis.takeIf { it.isFile }?.path, tmp.path)
         }
 
         private fun ramFor(context: Context, vm: VmConfig): Long {

@@ -66,7 +66,8 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
-    packaging { jniLibs { useLegacyPackaging = false } }
+    // Native libraries are extracted: the AIR disassembler (libllvmdis.so) is run as a program from nativeLibraryDir.
+    packaging { jniLibs { useLegacyPackaging = true } }
 }
 
 dependencies {

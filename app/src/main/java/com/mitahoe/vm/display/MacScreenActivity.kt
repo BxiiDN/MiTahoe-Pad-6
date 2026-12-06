@@ -120,14 +120,14 @@ class MacScreenActivity : Activity(), SurfaceHolder.Callback {
             lastFrames = frames; lastTick = now
             val s = HostLimits.parse(NativeBridge.vmStats())
             val g = s.optJSONObject("gpu")
-            hud.text = "FPS %.0f · vCPU %d on · GPU Metal: %d run / %d untranslated · state %d".format(
-                fps, s.optInt("cpus_on"), g?.optLong("metal_translated") ?: 0, g?.optLong("metal_untranslated") ?: 0, s.optInt("state"))
+            hud.text = "FPS %.0f · vCPU %d on · GPU: %d draws, %d dispatches, %d frames · state %d".format(
+                fps, s.optInt("cpus_on"), g?.optLong("draws") ?: 0, g?.optLong("dispatches") ?: 0, g?.optLong("gpu_frames") ?: 0, s.optInt("state"))
             val err = NativeBridge.displayError()
             notice.visibility = if (frames > 0 && err.isEmpty()) View.GONE else View.VISIBLE
             if (frames == 0L || err.isNotEmpty()) {
                 val lastLine = NativeBridge.logTail(400).trim().lines().lastOrNull() ?: ""
                 notice.text = if (err.isNotEmpty()) "Display: $err" else
-                    "Waiting for the Mac's display…\nThe boot screen appears here; the macOS desktop needs Metal→Vulkan translation (not implemented yet).\n\n$lastLine"
+                    "Waiting for the Mac's display…\n\n$lastLine"
             }
             if (VmService.status.value.runningVmId == null && frames > 0) notice.apply { visibility = View.VISIBLE; text = "The Mac stopped: ${NativeBridge.vmExitReason()}" }
             ui.postDelayed(this, 1000)
@@ -143,7 +143,9 @@ class MacScreenActivity : Activity(), SurfaceHolder.Callback {
     override fun surfaceCreated(holder: SurfaceHolder) {
         val hz = vm?.refreshHz ?: 60
         if (Build.VERSION.SDK_INT >= 30) holder.surface.setFrameRate(hz.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
-        NativeBridge.setSurface(holder.surface, settings.driverPath(vm?.gpuDriver ?: "system"), hz)
+        // The swapchain always goes through Android's own Vulkan loader, which implements ANativeWindow presentation
+        // for whichever driver is installed; an ICD loaded directly (Turnip) runs the guest's GPU work, not this.
+        NativeBridge.setSurface(holder.surface, null, hz)
     }
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
     override fun surfaceDestroyed(holder: SurfaceHolder) = NativeBridge.setSurface(null, null, 60)

@@ -65,6 +65,9 @@ object NativeBridge {
     @JvmStatic external fun clipboardTake(): String?
     @JvmStatic external fun shareFolder(folder: String, socketPath: String)
 
+    // GPU: driver to load, AIR disassembler, translator's temporary directory (read when the machine's GPU starts)
+    @JvmStatic external fun setGpuEnv(icdPath: String?, llvmDisPath: String?, tmpDir: String?)
+
     // Display (Vulkan swapchain on the Surface)
     @JvmStatic external fun setSurface(surface: Surface?, driverPath: String?, refreshHz: Int)
     @JvmStatic external fun framesPresented(): Long

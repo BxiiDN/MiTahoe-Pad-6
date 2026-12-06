@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Publish a pre-release with this tag (e.g. v0.1.0-alpha); empty: build only'
+        description: 'Publish a pre-release with this tag (e.g. v0.2.0-alpha); empty: build only'
         required: false
         default: ''
   release:
@@ -16,6 +16,11 @@ on:
 
 permissions:
   contents: write
+
+env:
+  NDK_VERSION: 27.2.12479018
+  LLVM_TAG: llvmorg-19.1.7
+  MESA_SERIES: '25.1'
 
 jobs:
   host-tests:
@@ -37,10 +42,112 @@ jobs:
           python3 tools/gen_elf_tests.py
           git diff --exit-code app/src/main/cpp/selftest/gen
 
+  gpu-tests:
+    # The GPU path's own test suites, run on a real Vulkan implementation (Mesa lavapipe, software): AIR -> SPIR-V
+    # translation and validation, and pvg-vulkan's render, compute, blit and pixel checks. Not Adreno: proof on
+    # the tablet comes from the app's counters.
+    name: GPU tests (metal2vulkan, pvg-vulkan on lavapipe)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Vulkan (lavapipe), SPIR-V tools, llvm-dis
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers vulkan-tools spirv-tools llvm-19
+          echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            third_party/medfa12/metal2vulkan
+            third_party/medfa12/pvg-vulkan
+      - name: vulkaninfo
+        run: vulkaninfo --summary | head -40
+      - name: metal2vulkan tests (AIR/LLVM IR -> SPIR-V, validated with spirv-val)
+        working-directory: third_party/medfa12/metal2vulkan
+        run: cargo test --release --lib --bins 2>&1 | tee ../../../metal2vulkan-tests.txt; test ${PIPESTATUS[0]} -eq 0
+      - name: pvg-vulkan tests (protocol, render, compute, blit, pixels on Vulkan)
+        working-directory: third_party/medfa12/pvg-vulkan
+        env:
+          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+        run: cargo test --release -p pvg-vulkan --no-default-features --features backend-vulkan 2>&1 | tee ../../../pvg-vulkan-tests.txt; test ${PIPESTATUS[0]} -eq 0
+      - name: Summary
+        if: always()
+        run: grep -hE "^test result:" metal2vulkan-tests.txt pvg-vulkan-tests.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gpu-test-logs
+          path: '*-tests.txt'
+
+  llvm-dis:
+    name: llvm-dis for Android
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: out-llvm
+          key: llvm-dis-${{ env.LLVM_TAG }}-android29-${{ hashFiles('tools/build-llvm-dis-android.sh') }}
+      - name: NDK
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          SDKM=$(ls -d $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "ndk;$NDK_VERSION" > /dev/null
+          sudo apt-get install -y ninja-build
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/${{ env.NDK_VERSION }}
+        run: WORK=$RUNNER_TEMP/llvm tools/build-llvm-dis-android.sh "$LLVM_TAG" out-llvm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: llvm-dis-android
+          path: out-llvm/*
+
+  turnip:
+    name: Mesa Turnip for Android
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Latest Mesa ${{ env.MESA_SERIES }} release
+        id: tag
+        run: |
+          T=$(git ls-remote --tags https://gitlab.freedesktop.org/mesa/mesa.git "mesa-$MESA_SERIES.*" | grep -v '\^{}' \
+              | awk -F/ '{print $3}' | grep -vE "rc|devel" | sort -V | tail -1)
+          echo "tag=$T" >> "$GITHUB_OUTPUT"; echo "Mesa: $T"
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: out-turnip
+          key: turnip-${{ steps.tag.outputs.tag }}-android29-${{ hashFiles('tools/build-turnip-android.sh') }}
+      - name: Build tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          SDKM=$(ls -d $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "ndk;$NDK_VERSION" > /dev/null
+          sudo apt-get install -y ninja-build bison flex glslang-tools
+          pip3 install --break-system-packages "meson>=1.4" mako pyyaml packaging
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/${{ env.NDK_VERSION }}
+        run: WORK=$RUNNER_TEMP/turnip tools/build-turnip-android.sh "${{ steps.tag.outputs.tag }}" out-turnip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: turnip-android
+          path: out-turnip/*
+
   apk:
     name: APK (arm64-v8a)
     runs-on: ubuntu-24.04
-    needs: host-tests
+    needs: [host-tests, llvm-dis, turnip]
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/cargo-target
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -51,19 +158,43 @@ jobs:
         run: |
           SDKM=$(ls -d $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
           yes | "$SDKM" --licenses > /dev/null || true
-          "$SDKM" --install "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+          "$SDKM" --install "ndk;$NDK_VERSION" "cmake;3.22.1" "platforms;android-35" "build-tools;35.0.0" > /dev/null
           echo "sdk.dir=$ANDROID_HOME" > local.properties
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            cargo-target
+          key: cargo-android-${{ hashFiles('third_party/medfa12/**/Cargo.lock', 'third_party/medfa12/**/*.rs') }}
+          restore-keys: cargo-android-
+      - name: Bundled GPU binaries (Turnip, llvm-dis)
+        uses: actions/download-artifact@v4
+        with:
+          pattern: '{turnip-android,llvm-dis-android}'
+          path: gpu-bin
+          merge-multiple: true
+      - name: Put them in the APK's native libraries
+        run: |
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          cp gpu-bin/libvulkan_freedreno.so gpu-bin/libllvmdis.so app/src/main/jniLibs/arm64-v8a/
+          cat gpu-bin/*-version.txt
       - uses: gradle/actions/setup-gradle@v4
-      - name: Release keystore (if the repository has one)
+      - name: Signing key
         env:
           KEYSTORE_B64: ${{ secrets.MITAHOE_KEYSTORE_B64 }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "MITAHOE_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "Signing with the repository's release key."
           else
-            # No release key in the repository's secrets: sign with a debug key made here (the APK installs;
-            # updates between CI builds then need an uninstall). See docs/BUILDING.md.
+            # No release key in the repository's secrets: a debug key made here. The APK installs, but an
+            # update from another build is refused until the release key is set (docs/BUILDING.md).
+            echo "::warning::No MITAHOE_KEYSTORE_B64 secret: signing with a throwaway debug key"
             mkdir -p ~/.config/.android
             keytool -genkeypair -keystore ~/.config/.android/debug.keystore -storepass android -keypass android \
               -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000 -noprompt
@@ -74,27 +205,30 @@ jobs:
           MITAHOE_KEY_ALIAS: ${{ secrets.MITAHOE_KEY_ALIAS }}
           MITAHOE_KEY_PASSWORD: ${{ secrets.MITAHOE_KEY_PASSWORD }}
         run: ./gradlew --no-daemon assembleRelease
-      - name: Name the APK
+      - name: Name, hash and verify the APK
         run: |
           mkdir -p out
           cp app/build/outputs/apk/release/app-release.apk out/MiTahoe-arm64-v8a.apk
+          $ANDROID_HOME/build-tools/35.0.0/apksigner verify --verbose --print-certs out/MiTahoe-arm64-v8a.apk | tee out/signature.txt
           sha256sum out/MiTahoe-arm64-v8a.apk | tee out/MiTahoe-arm64-v8a.apk.sha256
-          unzip -l out/MiTahoe-arm64-v8a.apk | grep -E "lib/arm64-v8a/libmitahoe.so"
-      - name: Check the native library
+          unzip -l out/MiTahoe-arm64-v8a.apk | grep -E "lib/arm64-v8a/"
+      - name: Check the native libraries
         run: |
-          RE=$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf
-          NM=$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm
-          unzip -o -q out/MiTahoe-arm64-v8a.apk lib/arm64-v8a/libmitahoe.so -d check
+          RE=$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf
+          NM=$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm
+          unzip -o -q out/MiTahoe-arm64-v8a.apk 'lib/arm64-v8a/*' -d check
           SO=check/lib/arm64-v8a/libmitahoe.so
           $RE -d $SO | grep NEEDED
-          # only Android's own libraries
           ! $RE -d $SO | grep NEEDED | grep -vE "\[(libandroid|liblog|libz|libdl|libm|libc)\.so\]"
-          # every Kotlin external has its JNI function
           for f in $(grep -oE "external fun [a-zA-Z]+" app/src/main/java/com/mitahoe/vm/engine/NativeBridge.kt | cut -d' ' -f3); do
             $NM -D --defined-only $SO | grep -q " Java_com_mitahoe_vm_engine_NativeBridge_${f}$" || { echo "missing JNI: $f"; exit 1; }
           done
           echo "JNI functions: $($NM -D --defined-only $SO | grep -c Java_com_mitahoe)"
-          $RE -l $SO | grep -m1 LOAD
+          # The GPU device and translator are linked in, not just declared.
+          for s in pvg_vulkan_qemu_device_create pvg_vulkan_mitahoe_counters hv_pvg_lite_create; do
+            $NM --defined-only $SO 2>/dev/null | grep -q " $s$" || $NM -D --defined-only $SO | grep -q " $s$" || { echo "missing $s"; exit 1; }
+          done
+          ls -la check/lib/arm64-v8a/
       - uses: actions/upload-artifact@v4
         with:
           name: MiTahoe-arm64-v8a

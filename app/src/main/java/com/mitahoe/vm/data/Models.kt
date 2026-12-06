@@ -14,7 +14,7 @@ data class VmConfig(
     val width: Int = 1280,
     val height: Int = 800,
     val refreshHz: Int = 60,
-    val gpuDriver: String = "system",   // "system" or an imported driver's name
+    val gpuDriver: String = "turnip",   // "turnip" (bundled Mesa), "system" (Qualcomm) or an imported driver's name
     val cpuBackend: String = "auto",    // "auto" (KVM when usable, else JIT), "jit", "kvm"
     val perfMode: String = "balanced",  // "performance", "balanced", "powersave"
     val audio: Boolean = true,
@@ -48,7 +48,7 @@ data class VmConfig(
             width = o.optInt("width", 1280),
             height = o.optInt("height", 800),
             refreshHz = o.optInt("refreshHz", 60),
-            gpuDriver = o.optString("gpuDriver", "system"),
+            gpuDriver = o.optString("gpuDriver", "turnip"),
             cpuBackend = o.optString("cpuBackend", "auto"),
             perfMode = o.optString("perfMode", "balanced"),
             audio = o.optBoolean("audio", true),
@@ -66,7 +66,7 @@ data class VmConfig(
         /** The starting profile for Xiaomi Pad 6 (Snapdragon 870, 8 GB). RAM is lowered to what the host can spare. */
         fun pad6Profile(): VmConfig = VmConfig(
             name = "macOS Tahoe", ramMb = 4096, cpus = 4, diskGb = 64, width = 1280, height = 800, refreshHz = 60,
-            gpuDriver = "system", cpuBackend = "auto",
+            gpuDriver = "turnip", cpuBackend = "auto",
         )
     }
 }

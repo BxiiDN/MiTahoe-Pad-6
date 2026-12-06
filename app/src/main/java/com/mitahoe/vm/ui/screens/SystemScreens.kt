@@ -172,7 +172,7 @@ fun GpuScreen() {
     val settings = remember { AppSettings(context) }
     val scope = rememberCoroutineScope()
     var drivers by remember { mutableStateOf(settings.drivers()) }
-    var selected by remember { mutableStateOf("system") }
+    var selected by remember { mutableStateOf(settings.defaultDriver) }
     var probe by remember { mutableStateOf<JSONObject?>(null) }
     var bench by remember { mutableStateOf<JSONObject?>(null) }
     var stats by remember { mutableStateOf(JSONObject()) }
@@ -204,24 +204,31 @@ fun GpuScreen() {
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         ScreenTitle("GPU Manager", "macOS Metal → Apple paravirtual GPU → Metal-to-Vulkan → Vulkan → Adreno 650")
-        SectionCard("Status of hardware acceleration in the guest") {
+        SectionCard("Hardware acceleration in the guest (measured)") {
             val g = stats.optJSONObject("gpu") ?: JSONObject()
-            val untranslated = g.optLong("metal_untranslated")
             val translated = g.optLong("metal_translated")
-            Text(
-                "Not working yet. The virtual GPU device and its protocol run, and the host Vulkan driver works, but macOS's Metal " +
-                    "command buffers are not yet translated to Vulkan, so the guest draws nothing on the GPU. The counters below " +
-                    "are the proof either way: acceleration exists only when 'Metal command buffers run on Adreno' grows.",
-                color = Warn, fontSize = 13.sp,
-            )
-            KeyValue("Virtual GPU attached", if (g.optBoolean("attached")) "yes" else "no (no machine running)")
-            KeyValue("Commands from macOS", g.optLong("commands").toString())
-            KeyValue("Metal command buffers run on Adreno", translated.toString(), if (translated > 0) Good else Bad)
-            KeyValue("Metal command buffers not translated", untranslated.toString(), if (untranslated > 0) Warn else Snow)
-            KeyValue("Frames presented by the guest", g.optLong("swaps").toString())
+            val frames = g.optLong("gpu_frames")
+            val verdict = when {
+                !g.optBoolean("backend_built") -> "This build has no Vulkan GPU engine." to Bad
+                !g.optBoolean("attached") -> "No machine is running." to Muted
+                g.optLong("device_lost") > 0 -> "The Vulkan device was lost ${g.optLong("device_lost")} time(s); see the log." to Bad
+                translated > 0 -> "Metal work from macOS is running on the GPU: $translated draws and dispatches executed." to Good
+                else -> "The virtual GPU is attached; macOS has not sent Metal work that ran yet." to Warn
+            }
+            Text(verdict.first, color = verdict.second, fontSize = 14.sp)
+            Text("Counted by the Vulkan engine itself (queue submits, draws, dispatches) and by the scanouts it produced. A working host Vulkan driver alone proves nothing about the guest.", color = Muted, fontSize = 12.sp)
+            KeyValue("Draws executed", g.optLong("draws").toString(), if (g.optLong("draws") > 0) Good else Snow)
+            KeyValue("Compute dispatches executed", g.optLong("dispatches").toString())
+            KeyValue("Vulkan queue submits", g.optLong("submits").toString())
+            KeyValue("Shaders translated (AIR → SPIR-V) and built", g.optLong("shaders_compiled").toString())
+            KeyValue("GPU completions observed", g.optLong("gpu_stamps").toString())
+            KeyValue("Frames scanned out to this screen", frames.toString(), if (frames > 0) Good else Snow)
+            KeyValue("Interrupts to the guest driver", g.optLong("irqs").toString())
+            if (g.optLong("scanout_failures") > 0) KeyValue("Scanout failures", g.optLong("scanout_failures").toString(), Bad)
         }
         SectionCard("Vulkan driver") {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (settings.bundledTurnip.isFile) FilterChip(selected = selected == "turnip", onClick = { selected = "turnip" }, label = { Text("Mesa Turnip (bundled)") })
                 FilterChip(selected = selected == "system", onClick = { selected = "system" }, label = { Text("Qualcomm (system)") })
                 drivers.keys.forEach { d -> FilterChip(selected = selected == d, onClick = { selected = d }, label = { Text(d) }) }
             }
@@ -239,7 +246,9 @@ fun GpuScreen() {
                 val d = devs.getJSONObject(i)
                 KeyValue("Device", d.optString("name"))
                 KeyValue("Driver", "${d.optString("driver_name")} ${d.optString("driver_info")}")
-                KeyValue("Vulkan API", d.optString("api"))
+                val api = d.optString("api")
+                val ok12 = api.split(".").let { (it.getOrNull(0)?.toIntOrNull() ?: 0) * 100 + (it.getOrNull(1)?.toIntOrNull() ?: 0) >= 102 }
+                KeyValue("Vulkan API", if (ok12) api else "$api — below 1.2: the guest GPU path declines this driver", if (ok12) Good else Bad)
                 val f = d.optJSONObject("features") ?: JSONObject()
                 val e = d.optJSONObject("extensions") ?: JSONObject()
                 KeyValue("Zero-copy import of guest RAM", if (e.optBoolean("VK_EXT_external_memory_host")) "VK_EXT_external_memory_host: yes" else "no (frames are copied)")

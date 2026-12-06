@@ -16,14 +16,19 @@ uint32_t mitahoe_bootrom_length(void);
 int mitahoe_bootrom_genuine(const uint8_t *rom, size_t len);
 int mitahoe_bootrom_unpack(const uint8_t *block, size_t block_len, uint8_t *rom_out);
 
-/* Virtual GPU counters (pvg_vulkan.c) */
+/* Virtual GPU counters (pvg_medfa.c). Every value counts work that happened, never an estimate. */
 typedef struct {
-    uint64_t commands;
-    uint64_t metal_untranslated;
-    uint64_t metal_translated;
-    uint64_t swaps;
-    uint64_t gpu_frames;
-    uint64_t by_op[256];
+    int backend_built;          /* the Vulkan engine is compiled in */
+    uint64_t submits;           /* Vulkan queue submits of draw batches */
+    uint64_t draws;             /* Metal draws executed in them */
+    uint64_t dispatches;        /* Metal compute dispatches executed */
+    uint64_t shaders_compiled;  /* AIR shaders translated to SPIR-V and built into pipelines */
+    uint64_t metal_translated;  /* draws + dispatches */
+    uint64_t gpu_stamps;        /* GPU completions observed */
+    uint64_t device_lost;
+    uint64_t gpu_frames;        /* scanouts painted from the guest's GPU output */
+    uint64_t irqs;              /* interrupts delivered to the guest driver */
+    uint64_t scanout_failures;
 } MitahoePvgStats;
 int mitahoe_pvg_stats(MitahoePvgStats *s);
 

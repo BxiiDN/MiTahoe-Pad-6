@@ -203,7 +203,7 @@ fun CreateVmScreen(onCreated: () -> Unit) {
     var customDisk by remember { mutableStateOf("") }
     var res by remember { mutableStateOf(p6.width to p6.height) }
     var hz by remember { mutableIntStateOf(p6.refreshHz) }
-    var driver by remember { mutableStateOf("system") }
+    var driver by remember { mutableStateOf(settings.defaultDriver) }
     var backend by remember { mutableStateOf("auto") }
     var perf by remember { mutableStateOf("balanced") }
     var audio by remember { mutableStateOf(true) }
@@ -257,6 +257,7 @@ fun CreateVmScreen(onCreated: () -> Unit) {
             }
             Text("Xiaomi Pad 6's panel goes up to 144 Hz; the guest's frame rate is what the engine reaches, shown in the HUD.", color = Muted, fontSize = 12.sp)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (settings.bundledTurnip.isFile) FilterChip(selected = driver == "turnip", onClick = { driver = "turnip" }, label = { Text("Vulkan: Mesa Turnip (bundled)") })
                 FilterChip(selected = driver == "system", onClick = { driver = "system" }, label = { Text("Vulkan: Qualcomm (system)") })
                 settings.drivers().keys.forEach { d -> FilterChip(selected = driver == d, onClick = { driver = d }, label = { Text("Vulkan: $d") }) }
             }

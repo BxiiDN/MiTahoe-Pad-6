@@ -301,11 +301,14 @@ JNIEXPORT jstring JNICALL FN(vmStats)(JNIEnv *env, jclass cls) {
     mitahoe_hostemu_counts(emu);
     char *s = malloc(4096);
     int n = snprintf(s, 4096,
-                     "{\"state\":%d,\"cpus_on\":%d,\"blocks\":%llu,\"guest_el0\":%d,\"gpu\":{\"attached\":%s,\"commands\":%llu,"
-                     "\"metal_untranslated\":%llu,\"metal_translated\":%llu,\"swaps\":%llu,\"gpu_frames\":%llu},\"hostemu\":{",
+                     "{\"state\":%d,\"cpus_on\":%d,\"blocks\":%llu,\"guest_el0\":%d,\"gpu\":{\"attached\":%s,\"backend_built\":%s,"
+                     "\"submits\":%llu,\"draws\":%llu,\"dispatches\":%llu,\"shaders_compiled\":%llu,\"metal_translated\":%llu,"
+                     "\"gpu_stamps\":%llu,\"device_lost\":%llu,\"gpu_frames\":%llu,\"irqs\":%llu,\"scanout_failures\":%llu},\"hostemu\":{",
                      henge_vm_state(), henge_vm_cpus_on(), (unsigned long long)henge_vm_blocks(), henge_vm_guest_el0(),
-                     have_gpu ? "true" : "false", (unsigned long long)g.commands, (unsigned long long)g.metal_untranslated,
-                     (unsigned long long)g.metal_translated, (unsigned long long)g.swaps, (unsigned long long)g.gpu_frames);
+                     have_gpu ? "true" : "false", g.backend_built ? "true" : "false", (unsigned long long)g.submits,
+                     (unsigned long long)g.draws, (unsigned long long)g.dispatches, (unsigned long long)g.shaders_compiled,
+                     (unsigned long long)g.metal_translated, (unsigned long long)g.gpu_stamps, (unsigned long long)g.device_lost,
+                     (unsigned long long)g.gpu_frames, (unsigned long long)g.irqs, (unsigned long long)g.scanout_failures);
     for (int i = 0; i < MITAHOE_FEAT_COUNT; i++)
         n += snprintf(s + n, 4096 - (size_t)n, "%s\"%s\":%llu", i ? "," : "", mitahoe_hostemu_feature_name(i), (unsigned long long)emu[i]);
     snprintf(s + n, 4096 - (size_t)n, "}}");
@@ -343,6 +346,20 @@ JNIEXPORT void JNICALL FN(shareFolder)(JNIEnv *env, jclass cls, jstring folder, 
     const char *f = cstr(env, folder), *s = cstr(env, sock);
     henge_vm_share(f, s, NULL);
     cstr_release(env, folder, f), cstr_release(env, sock, s);
+}
+
+/* ---- GPU environment -------------------------------------------------------
+   Read by pvg-vulkan and metal2vulkan when the machine's GPU starts:
+   MITAHOE_VK_ICD          the Vulkan driver to load (empty: the system's libvulkan.so)
+   METAL2VULKAN_LLVM_DIS   the AIR bitcode disassembler (packaged as libllvmdis.so)
+   TMPDIR                  where the translator writes intermediates (Android's default is not writable) */
+JNIEXPORT void JNICALL FN(setGpuEnv)(JNIEnv *env, jclass cls, jstring icd, jstring llvm_dis, jstring tmp) {
+    (void)cls;
+    const char *i = cstr(env, icd), *l = cstr(env, llvm_dis), *t = cstr(env, tmp);
+    if (i && *i) setenv("MITAHOE_VK_ICD", i, 1); else unsetenv("MITAHOE_VK_ICD");
+    if (l && *l) setenv("METAL2VULKAN_LLVM_DIS", l, 1);
+    if (t && *t) setenv("TMPDIR", t, 1);
+    cstr_release(env, icd, i), cstr_release(env, llvm_dis, l), cstr_release(env, tmp, t);
 }
 
 /* ---- Display: a Vulkan swapchain on the app's Surface ------------------------ */
