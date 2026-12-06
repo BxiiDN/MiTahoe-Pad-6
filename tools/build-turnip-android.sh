@@ -99,8 +99,10 @@ strip = '$TC/llvm-strip'
 pkg-config = '/bin/false'
 
 [built-in options]
-c_args = ['-I$STUB_INC']
-cpp_args = ['-I$STUB_INC']
+# Ours first (no-op trace, property_get, log over the NDK), then Mesa's own copies of the other AOSP headers
+# (native_handle.h, hardware/*). A function those declare that nothing implements fails the link below.
+c_args = ['-I$STUB_INC', '-I$WORK/mesa/include/android_stub']
+cpp_args = ['-I$STUB_INC', '-I$WORK/mesa/include/android_stub']
 # Every symbol resolved at link time (a missing one fails here, not at dlopen on the tablet); the C++
 # runtime inside the driver, so it needs no libc++_shared.so.
 c_link_args = ['-Wl,--no-undefined']
