@@ -127,11 +127,14 @@ class DiagnosticsRunner(private val context: Context) {
         // ---- Input ----
         timed("Input", "Input devices") {
             val im = context.getSystemService(Context.INPUT_SERVICE) as InputManager
-            val devs = im.inputDeviceIds.mapNotNull { im.getInputDevice(it) }.filter { !it.isVirtual }
-            fun has(src: Int) = devs.any { (it.sources and src) == src }
-            val touch = has(InputDevice.SOURCE_TOUCHSCREEN)
-            val kb = devs.any { it.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC }
-            val mouse = has(InputDevice.SOURCE_MOUSE)
+            val devs = ArrayList<InputDevice>()
+            for (id in im.inputDeviceIds) {
+                val d: InputDevice = im.getInputDevice(id) ?: continue
+                if (!d.isVirtual) devs.add(d)
+            }
+            val touch = devs.any { d: InputDevice -> (d.sources and InputDevice.SOURCE_TOUCHSCREEN) == InputDevice.SOURCE_TOUCHSCREEN }
+            val kb = devs.any { d: InputDevice -> d.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC }
+            val mouse = devs.any { d: InputDevice -> (d.sources and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE }
             Triple(if (touch) Status.PASS else Status.FAIL,
                 "touchscreen ${if (touch) "yes" else "no"} · keyboard ${if (kb) "yes" else "no"} · mouse/trackpad ${if (mouse) "yes" else "no"} " +
                     "(delivery to macOS is checked while a Mac runs: Performance Monitor counts input events)", null)
