@@ -163,7 +163,7 @@ class VmService : Service() {
 
         // ---- Install and run ---------------------------------------------------------
 
-        private fun prepareEngine(context: Context, vm: VmConfig) {
+        fun prepareEngine(context: Context, vm: VmConfig) {
             val s = AppSettings(context)
             if (s.logToFile) NativeBridge.setLogFile(s.logFile.path)
             NativeBridge.setJitCacheMb(s.jitCacheMb)
@@ -172,30 +172,38 @@ class VmService : Service() {
             NativeBridge.setGpuEnv(s.driverPath(vm.gpuDriver), s.llvmDis.takeIf { it.isFile }?.path, tmp.path)
         }
 
-        private fun ramFor(context: Context, vm: VmConfig): Long {
+        fun ramFor(context: Context, vm: VmConfig): Long {
             val safe = HostLimits.safeGuestRamMb(context, AppSettings(context).jitCacheMb)
             return minOf(vm.ramMb, safe).toLong()
         }
 
+        /** Starts the install in InstallService's own process and follows its progress file. */
         fun install(context: Context, vm: VmConfig, ipsw: File) {
-            val repo = VmRepository(context)
-            val settings = AppSettings(context)
-            foreground(context, "Installing macOS on ${vm.name}")
+            val progress = InstallService.progressFile(context, vm.id)
+            progress.delete()
             update { it.copy(task = "install", runningVmId = vm.id, error = null, installStep = 0, installProgress = 0.0) }
-            scope.launch {
-                try {
-                    Downloader.validateIpsw(ipsw)?.let { throw IllegalArgumentException(it) }
-                    val rom = ensureBootRom(settings)
-                    prepareEngine(context, vm)
-                    repo.workDir(vm).mkdirs()
-                    val err = NativeBridge.vmInstall(rom.path, repo.disk(vm).path, repo.aux(vm).path, vm.ecid, ipsw.path,
-                        repo.workDir(vm).path, ramFor(context, vm), vm.cpus)
-                    if (err != null) throw IllegalStateException(err)
-                    watch(context, vm, installing = true)
-                } catch (e: Exception) {
-                    update { it.copy(task = "", runningVmId = null, error = e.message) }
-                    background(context)
+            context.startForegroundService(Intent(context, InstallService::class.java).putExtra("vm", vm.id).putExtra("ipsw", ipsw.path))
+            monitorJob?.cancel()
+            monitorJob = scope.launch {
+                var last = System.currentTimeMillis()
+                while (true) {
+                    delay(500)
+                    val j = runCatching { org.json.JSONObject(progress.readText()) }.getOrNull()
+                    if (j != null) {
+                        last = maxOf(last, j.optLong("at"))
+                        update { it.copy(installStep = j.optInt("step"), installProgress = j.optDouble("progress"),
+                            state = if (j.optString("state") == "running") NativeBridge.State.RUNNING else it.state) }
+                        when (j.optString("state")) {
+                            "done" -> { update { it.copy(task = "", runningVmId = null, exitReason = "macOS installed") }; break }
+                            "failed" -> { update { it.copy(task = "", runningVmId = null, error = j.optString("error")) }; break }
+                        }
+                    }
+                    if (System.currentTimeMillis() - last > 120_000) { // the installer process vanished (killed by Android)
+                        update { it.copy(task = "", runningVmId = null, error = "The installer stopped responding; it may have been closed by Android. Start the install again.") }
+                        break
+                    }
                 }
+                progress.delete()
             }
         }
 

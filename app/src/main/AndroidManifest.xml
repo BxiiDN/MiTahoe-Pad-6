@@ -48,5 +48,14 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Runs a local virtual machine (the macOS guest's CPUs, disks and devices) that the user started; downloads and installs its operating system." />
         </service>
+        <service
+            android:name=".service.InstallService"
+            android:process=":installer"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Installs macOS from Apple's restore image into the user's virtual machine; runs in its own process so the restore's state ends with it." />
+        </service>
     </application>
 </manifest>
