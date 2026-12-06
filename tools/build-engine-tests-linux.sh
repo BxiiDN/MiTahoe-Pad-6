@@ -50,6 +50,13 @@ int main(int argc, char **argv) {
 }
 MAIN
 $CC -c "$B/main.c" -o "$B/main.o"
-# Engine code the suites never reach (devices, the VM host) is left unresolved rather than built here.
-$CC "${objs[@]}" "$B/br1.o" "$B/br2.o" "$B/main.o" -o "$OUT" -lpthread -lm -lz -ldl -Wl,--unresolved-symbols=ignore-all
+# Engine code the suites never reach (devices, the VM host) is not built here: the symbols it would define get
+# placeholders (writable data, so a stray call faults at once instead of running something else).
+if ! $CC "${objs[@]}" "$B/br1.o" "$B/br2.o" "$B/main.o" -o "$OUT" -lpthread -lm -lz -ldl -Wl,--error-limit=0 2> "$B/link.err"; then
+  grep -oE "undefined reference to \`[A-Za-z0-9_]+'" "$B/link.err" | sed -E "s/.*\`([A-Za-z0-9_]+)'/\1/" | sort -u > "$B/missing.txt"
+  echo "placeholders for $(wc -l < "$B/missing.txt") symbols the suites do not use:"; tr '\n' ' ' < "$B/missing.txt"; echo
+  sed -E 's/.*/__attribute__((aligned(64))) char &[256];/' "$B/missing.txt" > "$B/placeholders.c"
+  $CC -c -w "$B/placeholders.c" -o "$B/placeholders.o"
+  $CC "${objs[@]}" "$B/br1.o" "$B/br2.o" "$B/main.o" "$B/placeholders.o" -o "$OUT" -lpthread -lm -lz -ldl
+fi
 echo "built $OUT"
