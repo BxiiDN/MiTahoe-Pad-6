@@ -20,6 +20,7 @@
 
 #include "henge-vm.h"
 #include "mitahoe_hostemu.h"
+#include "mitahoe_lse2.h"
 #include "mitahoe_native.h"
 #include "vk/mt_vulkan.h"
 
@@ -311,7 +312,8 @@ JNIEXPORT jstring JNICALL FN(vmStats)(JNIEnv *env, jclass cls) {
                      (unsigned long long)g.gpu_frames, (unsigned long long)g.irqs, (unsigned long long)g.scanout_failures);
     for (int i = 0; i < MITAHOE_FEAT_COUNT; i++)
         n += snprintf(s + n, 4096 - (size_t)n, "%s\"%s\":%llu", i ? "," : "", mitahoe_hostemu_feature_name(i), (unsigned long long)emu[i]);
-    snprintf(s + n, 4096 - (size_t)n, "}}");
+    /* Unaligned atomics inside 16 bytes the engine performed for the guest (LSE2). */
+    snprintf(s + n, 4096 - (size_t)n, ",\"LSE2\":%llu}}", (unsigned long long)mitahoe_lse2_fixups());
     return jstr_free(env, s);
 }
 
