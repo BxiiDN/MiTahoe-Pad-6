@@ -1,6 +1,6 @@
 # Laporan kompatibilitas
 
-Terakhir diperbarui: 2026-12-07 · versi 0.2.0-alpha
+Terakhir diperbarui: 2026-12-07 · versi 0.3.0-alpha
 
 **Belum ada pengujian di Xiaomi Pad 6 asli.** APK dibangun oleh GitHub Actions (NDK 27.2, AGP 8.7); pengembangan tanpa perangkat.
 Tabel ini hanya mencatat apa yang terbukti dan bagaimana.
@@ -24,7 +24,10 @@ Tabel ini hanya mencatat apa yang terbukti dan bagaimana.
 | Instalasi macOS Tahoe | Belum diuji | — |
 | Setup Assistant, Desktop, Finder, Safari | Belum diuji | Butuh boot macOS di perangkat |
 | Metal hardware acceleration | **Belum terbukti** | Jalur ada dan teruji di lavapipe; belum di GPU tablet |
-| Audio, jaringan | **Belum di-port** | Link NIC dimatikan; tidak ada pemutar AAudio |
+| Jaringan (NAT libslirp, DNS lewat resolver Android) | **Terkompilasi**; framing DNS lulus uji host | libslirp 4.9.1 + GLib dibangun CI untuk Android; belum diuji dengan macOS |
+| Audio speaker dan mikrofon (AAudio) | **Terkompilasi** | Probe AAudio ada di Diagnostics; belum diuji dengan macOS |
+| QCOW2 langsung, snapshot copy-on-write | **Lulus CI** | `test_q2` terhadap model + `qemu-img check` (tanpa error) dan `qemu-img compare` (identik) |
+| Uji LSE2 dan SMP level guest | Diimplementasikan; dijalankan di Diagnostics | Juga dijalankan di runner arm64 Linux CI bila job itu hijau |
 | Touchscreen, keyboard, mouse | Belum diuji | Diimplementasikan |
 | Suspend/resume, stabilitas 60 menit, persistensi | Belum diuji | — |
 

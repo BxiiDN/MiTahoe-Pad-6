@@ -1,6 +1,6 @@
 # GPU guest: Metal macOS → Vulkan Android
 
-Terakhir diperbarui: 2026-12-07 · versi 0.2.0-alpha
+Terakhir diperbarui: 2026-12-07 · versi 0.3.0-alpha
 
 Dokumen ini menjelaskan jalur GPU MiTahoe, apa yang sudah teruji, dan apa yang **belum** terbukti.
 Ringkasnya: perintah Metal dari guest kini **dieksekusi** di Vulkan, bukan lagi "diselesaikan tanpa dieksekusi".
@@ -70,6 +70,20 @@ Tiga uji pvg-vulkan dilewati dengan alasan tertulis di workflow:
 sampling, sehingga sampling-nya ditolak secara eksplisit, bukan salah baca).
 
 Uji engine yang tidak bisa menjangkau perangkat Vulkan dulu "lulus" diam-diam; kini job gagal bila itu terjadi.
+
+## Self-test GPU di tablet (Diagnostics)
+
+`pvg-vulkan/src/mitahoe_selftest.rs` menjalankan, tanpa macOS, di proses anak per driver (Turnip dan Qualcomm):
+AIR buatan tangan (`tests/gpu/air`) → metal2vulkan → SPIR-V → engine pvg-vulkan → GPU perangkat. Lulus hanya bila
+(1) ketiga shader diterjemahkan, (2) segitiga penuh 64×64 menghasilkan warna shader di 9 titik sampel (readback piksel), dan
+(3) kernel compute menghasilkan `x*4+3` yang benar untuk 8 nilai. Kode yang sama diuji di CI (lavapipe), jadi kegagalan di
+tablet menunjuk ke driver/perangkat, bukan ke langkah ujinya.
+
+## Mode tampilan
+
+Host mengatur mode yang diiklankan ke macOS (`mitahoe_display.rs`, `pvg_vulkan_mitahoe_set_modes`): resolusi mesin lebih
+dulu, lalu 1280×800, 1440×900, 1680×1050, 1920×1200, 2560×1600, 2880×1800, 1920×1080, 2560×1440, dengan panel 237×148 mm
+(Pad 6). macOS dapat berganti resolusi saat berjalan; scanout dan presentasi mengikuti ukuran permukaan.
 
 ## Yang belum terbukti
 
