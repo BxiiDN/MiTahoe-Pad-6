@@ -44,11 +44,54 @@ static inline void atrace_int64(uint64_t tag, const char *name, int64_t value) {
 #define ATRACE_END() ((void)0)
 #define ATRACE_INT(name, value) ((void)0)
 STUB
+# <log/log.h> is AOSP's: the NDK's <android/log.h> plus the ALOG macros Mesa uses.
+mkdir -p stub-include/log
+cat > stub-include/log/log.h <<'STUB'
+/* MiTahoe: AOSP's log macros over the NDK's liblog. */
+#pragma once
+#include <android/log.h>
+#ifndef LOG_TAG
+#define LOG_TAG NULL
+#endif
+#define LOG_PRI(prio, tag, ...) __android_log_print(prio, tag, __VA_ARGS__)
+#define ALOGV(...) ((void)0)
+#define ALOGD(...) __android_log_print(ANDROID_LOG_DEBUG, LOG_TAG, __VA_ARGS__)
+#define ALOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+#define ALOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
+#define ALOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+#define ALOGW_IF(c, ...) ((c) ? (void)ALOGW(__VA_ARGS__) : (void)0)
+#define ALOGE_IF(c, ...) ((c) ? (void)ALOGE(__VA_ARGS__) : (void)0)
+#define LOG_ALWAYS_FATAL(...) __android_log_assert(NULL, LOG_TAG, __VA_ARGS__)
+#define LOG_ALWAYS_FATAL_IF(c, ...) ((c) ? __android_log_assert(#c, LOG_TAG, __VA_ARGS__) : (void)0)
+#define LOG_FATAL_IF(c, ...) LOG_ALWAYS_FATAL_IF(c, __VA_ARGS__)
+#define ALOG_ASSERT(c, ...) ((void)0)
+STUB
+# <cutils/properties.h>: property_get over the NDK's public __system_property_get (libc), so Mesa's
+# debug.mesa.* / vendor options read on Android work as they do with libcutils.
+cat > stub-include/cutils/properties.h <<'STUB'
+/* MiTahoe: property_get without libcutils. */
+#pragma once
+#include <string.h>
+#include <sys/system_properties.h>
+#define PROPERTY_KEY_MAX PROP_NAME_MAX
+#define PROPERTY_VALUE_MAX PROP_VALUE_MAX
+static inline int property_get(const char *key, char *value, const char *default_value) {
+    int len = __system_property_get(key, value);
+    if (len > 0) return len;
+    if (default_value) {
+        len = (int)strlen(default_value);
+        if (len >= PROPERTY_VALUE_MAX) len = PROPERTY_VALUE_MAX - 1;
+        memcpy(value, default_value, (size_t)len);
+    } else len = 0;
+    value[len] = '\0';
+    return len;
+}
+STUB
 STUB_INC=$PWD/stub-include
 cat > cross-android-aarch64 <<CROSS
 [binaries]
 c = ['$TC/aarch64-linux-android$API-clang']
-cpp = ['$TC/aarch64-linux-android$API-clang++', '-fno-exceptions', '-fno-unwind-tables', '-fno-asynchronous-unwind-tables', '-static-libstdc++']
+cpp = ['$TC/aarch64-linux-android$API-clang++']
 c_ld = 'lld'
 cpp_ld = 'lld'
 ar = '$TC/llvm-ar'
@@ -58,6 +101,10 @@ pkg-config = '/bin/false'
 [built-in options]
 c_args = ['-I$STUB_INC']
 cpp_args = ['-I$STUB_INC']
+# Every symbol resolved at link time (a missing one fails here, not at dlopen on the tablet); the C++
+# runtime inside the driver, so it needs no libc++_shared.so.
+c_link_args = ['-Wl,--no-undefined']
+cpp_link_args = ['-Wl,--no-undefined', '-static-libstdc++']
 
 [host_machine]
 system = 'android'
