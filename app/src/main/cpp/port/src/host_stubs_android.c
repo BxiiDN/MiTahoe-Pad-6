@@ -34,3 +34,6 @@ void hv_dns_proxy_start(void) {}
 void hv_dns_proxy_stop(void) {}
 int hv_dns_proxy_take(const uint8_t *frame, uint32_t len, HvDnsSend send) { (void)frame; (void)len; (void)send; return 0; }
 void hv_dns_proxy_stats(uint64_t *a, uint64_t *h, uint64_t *t) { if (a) *a = 0; if (h) *h = 0; if (t) *t = 0; }
+
+/* henge-vm.c reports these; nothing moves while the NIC has no backend. */
+uint64_t hv_net_tx_frames, hv_net_rx_frames;

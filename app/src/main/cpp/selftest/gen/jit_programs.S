@@ -7,7 +7,9 @@
     .text
     .p2align 14
     .globl jit_programs_begin
+    .hidden jit_programs_begin
     .globl jit_programs_finish
+    .hidden jit_programs_finish
 jit_programs_begin:
 
 PROGRAM arith
@@ -209,8 +211,8 @@ END stolen
 PROGRAM pcrel
     adr x0, .
     adr x1, pcrel_target
-    adrp x2, pcrel_target@PAGE
-    adrp x18, pcrel_target@PAGE
+    adrp x2, pcrel_target
+    adrp x18, pcrel_target
     adr x28, .
     sub x3, x1, x0
     b pcrel_target

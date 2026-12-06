@@ -10,7 +10,9 @@
     .text
     .p2align 14
     .globl exc_programs_begin
+    .hidden exc_programs_begin
     .globl exc_programs_finish
+    .hidden exc_programs_finish
 exc_programs_begin:
 
 .macro VECTOR off

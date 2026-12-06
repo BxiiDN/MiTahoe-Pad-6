@@ -11,8 +11,11 @@
 .macro PROGRAM name
     .p2align 2
     .globl \name\()_native
+    .hidden \name\()_native
     .globl \name
+    .hidden \name
     .globl \name\()_end
+    .hidden \name\()_end
 \name\()_native:
     ldp q0, q1, [x28, #320]
     ldp q2, q3, [x28, #352]
@@ -61,8 +64,8 @@
     b \name\()_end
 \name\()_end:
     stp x0, x1, [sp, #-16]!
-    adrp x0, hv_native_cpu@PAGE
-    ldr x0, [x0, hv_native_cpu@PAGEOFF]
+    adrp x0, hv_native_cpu
+    ldr x0, [x0, :lo12:hv_native_cpu]
     stp x2, x3, [x0, #16]
     stp x4, x5, [x0, #32]
     stp x6, x7, [x0, #48]

@@ -4,7 +4,9 @@
     .text
     .p2align 2
     .globl hv_classify_cases
+    .hidden hv_classify_cases
     .globl hv_classify_cases_end
+    .hidden hv_classify_cases_end
 hv_classify_cases:
     add x0, x1, x2              // copy
     madd x3, x4, x5, x6         // copy
@@ -13,7 +15,7 @@ hv_classify_cases:
     nop                         // copy
     bti c                       // copy
     adr x0, .                   // pcrel
-    adrp x1, hv_classify_cases@PAGE // pcrel
+    adrp x1, hv_classify_cases // pcrel
     b .                         // branch
     bl .                        // branch
     b.ne .                      // branch

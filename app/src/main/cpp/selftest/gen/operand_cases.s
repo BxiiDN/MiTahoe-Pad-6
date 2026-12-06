@@ -4,7 +4,9 @@
     .text
     .p2align 2
     .globl hv_operand_cases
+    .hidden hv_operand_cases
     .globl hv_operand_cases_end
+    .hidden hv_operand_cases_end
 hv_operand_cases:
     add x0, sp, #16
     .word 1|2|16|32

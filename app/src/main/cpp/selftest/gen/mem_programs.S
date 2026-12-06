@@ -7,7 +7,9 @@
     .text
     .p2align 14
     .globl mem_programs_begin
+    .hidden mem_programs_begin
     .globl mem_programs_finish
+    .hidden mem_programs_finish
 mem_programs_begin:
 
 PROGRAM single

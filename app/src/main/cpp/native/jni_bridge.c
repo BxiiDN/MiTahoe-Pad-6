@@ -1,0 +1,412 @@
+/*
+ * MiTahoe: JNI bridge for com.mitahoe.vm.engine.NativeBridge (Kotlin object, @JvmStatic).
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include <jni.h>
+
+#include <android/log.h>
+#include <android/native_window.h>
+#include <android/native_window_jni.h>
+
+#include <errno.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "henge-vm.h"
+#include "mitahoe_hostemu.h"
+#include "mitahoe_native.h"
+#include "vk/mt_vulkan.h"
+
+#define TAG "MiTahoe"
+#define FN(name) Java_com_mitahoe_vm_engine_NativeBridge_##name
+
+void mitahoe_jit_set_size(size_t bytes);
+extern void (*mitahoe_layer_retain)(const void *);
+extern void (*mitahoe_layer_release)(const void *);
+
+/* ---- stderr -> logcat and a ring the app can read ---------------------- */
+
+#define RING_BYTES (256 * 1024)
+static char ring[RING_BYTES];
+static size_t ring_head; /* total bytes written */
+static pthread_mutex_t ring_mu = PTHREAD_MUTEX_INITIALIZER;
+static int log_fd = -1;
+
+static void ring_put(const char *s, size_t n) {
+    pthread_mutex_lock(&ring_mu);
+    for (size_t i = 0; i < n; i++) ring[(ring_head + i) % RING_BYTES] = s[i];
+    ring_head += n;
+    pthread_mutex_unlock(&ring_mu);
+    if (log_fd >= 0) (void)!write(log_fd, s, n);
+}
+
+static void *log_pump(void *arg) {
+    int fd = (int)(intptr_t)arg;
+    char buf[2048], line[2048];
+    size_t ln = 0;
+    for (;;) {
+        ssize_t k = read(fd, buf, sizeof buf);
+        if (k <= 0) {
+            if (k < 0 && errno == EINTR) continue;
+            break;
+        }
+        ring_put(buf, (size_t)k);
+        for (ssize_t i = 0; i < k; i++) {
+            if (buf[i] == '\n' || ln + 1 >= sizeof line) {
+                line[ln] = 0;
+                __android_log_write(ANDROID_LOG_INFO, TAG, line);
+                ln = 0;
+            } else {
+                line[ln++] = buf[i];
+            }
+        }
+    }
+    return NULL;
+}
+
+static void win_acquire(const void *w) { ANativeWindow_acquire((ANativeWindow *)w); }
+static void win_release(const void *w) { ANativeWindow_release((ANativeWindow *)w); }
+
+JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
+    (void)vm;
+    (void)reserved;
+    signal(SIGPIPE, SIG_IGN); /* sockets: Linux has no SO_NOSIGPIPE */
+    int p[2];
+    if (pipe(p) == 0) {
+        setvbuf(stderr, NULL, _IOLBF, 0);
+        dup2(p[1], 2);
+        close(p[1]);
+        pthread_t t;
+        pthread_create(&t, NULL, log_pump, (void *)(intptr_t)p[0]);
+        pthread_detach(t);
+    }
+    mitahoe_layer_retain = win_acquire;
+    mitahoe_layer_release = win_release;
+    mitahoe_hostemu_init();
+    return JNI_VERSION_1_6;
+}
+
+static jstring jstr_free(JNIEnv *env, char *s) {
+    jstring r = (*env)->NewStringUTF(env, s ? s : "{}");
+    free(s);
+    return r;
+}
+
+static const char *cstr(JNIEnv *env, jstring s) { return s ? (*env)->GetStringUTFChars(env, s, NULL) : NULL; }
+static void cstr_release(JNIEnv *env, jstring s, const char *c) { if (s && c) (*env)->ReleaseStringUTFChars(env, s, c); }
+
+JNIEXPORT void JNICALL FN(setLogFile)(JNIEnv *env, jclass cls, jstring path) {
+    (void)cls;
+    const char *p = cstr(env, path);
+    if (log_fd >= 0) close(log_fd);
+    log_fd = p ? open(p, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600) : -1;
+    cstr_release(env, path, p);
+}
+
+JNIEXPORT jstring JNICALL FN(logTail)(JNIEnv *env, jclass cls, jint max) {
+    (void)cls;
+    pthread_mutex_lock(&ring_mu);
+    size_t have = ring_head < RING_BYTES ? ring_head : RING_BYTES;
+    size_t n = (size_t)max < have ? (size_t)max : have;
+    char *out = malloc(n + 1);
+    for (size_t i = 0; out && i < n; i++) out[i] = ring[(ring_head - n + i) % RING_BYTES];
+    pthread_mutex_unlock(&ring_mu);
+    if (!out) return (*env)->NewStringUTF(env, "");
+    out[n] = 0;
+    for (size_t i = 0; i < n; i++) if ((unsigned char)out[i] >= 0x80 || (out[i] < 0x20 && out[i] != '\n')) out[i] = '?';
+    return jstr_free(env, out);
+}
+
+/* ---- Probes and tests ---------------------------------------------------- */
+
+JNIEXPORT jstring JNICALL FN(hostProbe)(JNIEnv *env, jclass cls) { (void)cls; return jstr_free(env, mitahoe_host_probe_json()); }
+
+JNIEXPORT jstring JNICALL FN(vulkanProbe)(JNIEnv *env, jclass cls, jstring driver) {
+    (void)cls;
+    const char *d = cstr(env, driver);
+    char *r = mt_vk_probe_json(d);
+    cstr_release(env, driver, d);
+    return jstr_free(env, r);
+}
+
+JNIEXPORT jstring JNICALL FN(vulkanBench)(JNIEnv *env, jclass cls, jstring driver) {
+    (void)cls;
+    const char *d = cstr(env, driver);
+    char *r = mt_vk_transfer_bench_json(d);
+    cstr_release(env, driver, d);
+    return jstr_free(env, r);
+}
+
+JNIEXPORT jstring JNICALL FN(selfTest)(JNIEnv *env, jclass cls, jstring which) {
+    (void)cls;
+    const char *w = cstr(env, which);
+    char *r = mitahoe_selftest_json(w);
+    cstr_release(env, which, w);
+    return jstr_free(env, r);
+}
+
+/* ---- Boot ROM ------------------------------------------------------------- */
+
+JNIEXPORT jstring JNICALL FN(bootromUrl)(JNIEnv *env, jclass cls) { (void)cls; return (*env)->NewStringUTF(env, mitahoe_bootrom_url()); }
+JNIEXPORT jlong JNICALL FN(bootromBlockOffset)(JNIEnv *env, jclass cls) { (void)env; (void)cls; return (jlong)mitahoe_bootrom_block_offset(); }
+JNIEXPORT jint JNICALL FN(bootromBlockLength)(JNIEnv *env, jclass cls) { (void)env; (void)cls; return (jint)mitahoe_bootrom_block_length(); }
+
+/* Returns the ROM bytes, or null if the block does not unpack to the genuine ROM. */
+JNIEXPORT jbyteArray JNICALL FN(bootromUnpack)(JNIEnv *env, jclass cls, jbyteArray block) {
+    (void)cls;
+    jsize n = (*env)->GetArrayLength(env, block);
+    jbyte *b = (*env)->GetByteArrayElements(env, block, NULL);
+    uint32_t len = mitahoe_bootrom_length();
+    uint8_t *rom = malloc(len);
+    int rc = rom ? mitahoe_bootrom_unpack((const uint8_t *)b, (size_t)n, rom) : -1;
+    (*env)->ReleaseByteArrayElements(env, block, b, JNI_ABORT);
+    jbyteArray out = NULL;
+    if (rc == 0) {
+        out = (*env)->NewByteArray(env, (jsize)len);
+        (*env)->SetByteArrayRegion(env, out, 0, (jsize)len, (const jbyte *)rom);
+    }
+    free(rom);
+    return out;
+}
+
+JNIEXPORT jboolean JNICALL FN(bootromGenuine)(JNIEnv *env, jclass cls, jbyteArray rom) {
+    (void)cls;
+    jsize n = (*env)->GetArrayLength(env, rom);
+    jbyte *b = (*env)->GetByteArrayElements(env, rom, NULL);
+    int ok = mitahoe_bootrom_genuine((const uint8_t *)b, (size_t)n);
+    (*env)->ReleaseByteArrayElements(env, rom, b, JNI_ABORT);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+/* ---- Disks ---------------------------------------------------------------- */
+
+JNIEXPORT jstring JNICALL FN(diskCreate)(JNIEnv *env, jclass cls, jstring path, jlong bytes) {
+    (void)cls;
+    char err[512] = "";
+    const char *p = cstr(env, path);
+    int rc = mitahoe_disk_create_sparse(p, (uint64_t)bytes, err, sizeof err);
+    cstr_release(env, path, p);
+    return rc == 0 ? NULL : (*env)->NewStringUTF(env, err);
+}
+
+JNIEXPORT jstring JNICALL FN(diskResize)(JNIEnv *env, jclass cls, jstring path, jlong bytes) {
+    (void)cls;
+    char err[512] = "";
+    const char *p = cstr(env, path);
+    int rc = mitahoe_disk_resize(p, (uint64_t)bytes, err, sizeof err);
+    cstr_release(env, path, p);
+    return rc == 0 ? NULL : (*env)->NewStringUTF(env, err);
+}
+
+JNIEXPORT jlong JNICALL FN(diskAllocated)(JNIEnv *env, jclass cls, jstring path) {
+    (void)cls;
+    const char *p = cstr(env, path);
+    int64_t r = mitahoe_disk_allocated(p);
+    cstr_release(env, path, p);
+    return (jlong)r;
+}
+
+JNIEXPORT jint JNICALL FN(makeAux)(JNIEnv *env, jclass cls, jstring path) {
+    (void)cls;
+    const char *p = cstr(env, path);
+    int r = henge_make_aux(p);
+    cstr_release(env, path, p);
+    return r;
+}
+
+/* ---- The machine ---------------------------------------------------------- */
+
+JNIEXPORT void JNICALL FN(setJitCacheMb)(JNIEnv *env, jclass cls, jint mb) {
+    (void)env; (void)cls;
+    mitahoe_jit_set_size((size_t)mb << 20);
+}
+
+JNIEXPORT void JNICALL FN(setDisplay)(JNIEnv *env, jclass cls, jint w, jint h, jint wmm, jint hmm) {
+    (void)env; (void)cls;
+    henge_vm_set_display((uint32_t)w, (uint32_t)h);
+    if (wmm > 0 && hmm > 0) henge_vm_set_display_mm((uint32_t)wmm, (uint32_t)hmm);
+}
+
+JNIEXPORT jstring JNICALL FN(vmBoot)(JNIEnv *env, jclass cls, jstring rom, jstring disk, jstring aux, jlong ecid, jlong seed,
+                                     jlong ram_mb, jint cpus) {
+    (void)cls;
+    char err[512] = "";
+    const char *r = cstr(env, rom), *d = cstr(env, disk), *a = cstr(env, aux);
+    int rc = henge_vm_boot(r, d, a, (uint64_t)ecid, (uint64_t)seed, (uint64_t)ram_mb, cpus, err, sizeof err);
+    cstr_release(env, rom, r), cstr_release(env, disk, d), cstr_release(env, aux, a);
+    return rc == 0 ? NULL : (*env)->NewStringUTF(env, err[0] ? err : "start failed");
+}
+
+JNIEXPORT jstring JNICALL FN(vmInstall)(JNIEnv *env, jclass cls, jstring rom, jstring disk, jstring aux, jlong ecid,
+                                        jstring ipsw, jstring workdir, jlong ram_mb, jint cpus) {
+    (void)cls;
+    char err[512] = "";
+    const char *r = cstr(env, rom), *d = cstr(env, disk), *a = cstr(env, aux), *i = cstr(env, ipsw), *w = cstr(env, workdir);
+    int rc = henge_vm_install(r, d, a, (uint64_t)ecid, i, w, (uint64_t)ram_mb, cpus, err, sizeof err);
+    cstr_release(env, rom, r), cstr_release(env, disk, d), cstr_release(env, aux, a), cstr_release(env, ipsw, i),
+        cstr_release(env, workdir, w);
+    return rc == 0 ? NULL : (*env)->NewStringUTF(env, err[0] ? err : "install failed to start");
+}
+
+JNIEXPORT jdoubleArray JNICALL FN(installProgress)(JNIEnv *env, jclass cls) {
+    (void)cls;
+    jdouble v[2] = {(jdouble)henge_install_step(), henge_install_progress()};
+    jdoubleArray a = (*env)->NewDoubleArray(env, 2);
+    (*env)->SetDoubleArrayRegion(env, a, 0, 2, v);
+    return a;
+}
+
+JNIEXPORT jint JNICALL FN(vmState)(JNIEnv *env, jclass cls) { (void)env; (void)cls; return henge_vm_state(); }
+JNIEXPORT jstring JNICALL FN(vmExitReason)(JNIEnv *env, jclass cls) { (void)cls; return (*env)->NewStringUTF(env, henge_vm_exit_reason()); }
+JNIEXPORT void JNICALL FN(vmStop)(JNIEnv *env, jclass cls) { (void)env; (void)cls; henge_vm_stop(); }
+
+JNIEXPORT jstring JNICALL FN(vmPause)(JNIEnv *env, jclass cls) {
+    (void)cls;
+    char err[256] = "";
+    return henge_vm_pause(err, sizeof err) == 0 ? NULL : (*env)->NewStringUTF(env, err);
+}
+JNIEXPORT jint JNICALL FN(vmContinue)(JNIEnv *env, jclass cls) { (void)env; (void)cls; return henge_vm_continue(); }
+
+JNIEXPORT jstring JNICALL FN(vmSuspend)(JNIEnv *env, jclass cls, jstring path, jstring ident) {
+    (void)cls;
+    char err[256] = "";
+    const char *p = cstr(env, path), *i = cstr(env, ident);
+    int rc = henge_vm_suspend(p, i, err, sizeof err);
+    cstr_release(env, path, p), cstr_release(env, ident, i);
+    return rc == 0 ? NULL : (*env)->NewStringUTF(env, err);
+}
+
+JNIEXPORT jstring JNICALL FN(vmResume)(JNIEnv *env, jclass cls, jstring rom, jstring disk, jstring aux, jlong ecid, jlong seed,
+                                       jlong ram_mb, jint cpus, jstring path, jstring ident) {
+    (void)cls;
+    char err[512] = "";
+    const char *r = cstr(env, rom), *d = cstr(env, disk), *a = cstr(env, aux), *p = cstr(env, path), *i = cstr(env, ident);
+    int rc = henge_vm_resume(r, d, a, (uint64_t)ecid, (uint64_t)seed, (uint64_t)ram_mb, cpus, p, i, err, sizeof err);
+    cstr_release(env, rom, r), cstr_release(env, disk, d), cstr_release(env, aux, a), cstr_release(env, path, p),
+        cstr_release(env, ident, i);
+    return rc == 0 ? NULL : (*env)->NewStringUTF(env, err);
+}
+
+JNIEXPORT jstring JNICALL FN(vmStats)(JNIEnv *env, jclass cls) {
+    (void)cls;
+    MitahoePvgStats g;
+    int have_gpu = mitahoe_pvg_stats(&g) == 0;
+    uint64_t emu[MITAHOE_FEAT_COUNT];
+    mitahoe_hostemu_counts(emu);
+    char *s = malloc(4096);
+    int n = snprintf(s, 4096,
+                     "{\"state\":%d,\"cpus_on\":%d,\"blocks\":%llu,\"guest_el0\":%d,\"gpu\":{\"attached\":%s,\"commands\":%llu,"
+                     "\"metal_untranslated\":%llu,\"metal_translated\":%llu,\"swaps\":%llu,\"gpu_frames\":%llu},\"hostemu\":{",
+                     henge_vm_state(), henge_vm_cpus_on(), (unsigned long long)henge_vm_blocks(), henge_vm_guest_el0(),
+                     have_gpu ? "true" : "false", (unsigned long long)g.commands, (unsigned long long)g.metal_untranslated,
+                     (unsigned long long)g.metal_translated, (unsigned long long)g.swaps, (unsigned long long)g.gpu_frames);
+    for (int i = 0; i < MITAHOE_FEAT_COUNT; i++)
+        n += snprintf(s + n, 4096 - (size_t)n, "%s\"%s\":%llu", i ? "," : "", mitahoe_hostemu_feature_name(i), (unsigned long long)emu[i]);
+    snprintf(s + n, 4096 - (size_t)n, "}}");
+    return jstr_free(env, s);
+}
+
+/* ---- Input ---------------------------------------------------------------- */
+
+JNIEXPORT void JNICALL FN(keyHid)(JNIEnv *env, jclass cls, jint usage, jboolean down) { (void)env; (void)cls; henge_vm_key_hid((uint8_t)usage, down); }
+JNIEXPORT void JNICALL FN(key)(JNIEnv *env, jclass cls, jint code, jboolean down) { (void)env; (void)cls; henge_vm_key((uint16_t)code, down); }
+JNIEXPORT void JNICALL FN(mouseMove)(JNIEnv *env, jclass cls, jint dx, jint dy) { (void)env; (void)cls; henge_vm_mouse_move(dx, dy); }
+JNIEXPORT void JNICALL FN(mouseButton)(JNIEnv *env, jclass cls, jint b, jboolean down) { (void)env; (void)cls; henge_vm_mouse_button(b, down); }
+JNIEXPORT void JNICALL FN(mouseScroll)(JNIEnv *env, jclass cls, jint dx, jint dy) { (void)env; (void)cls; henge_vm_mouse_scroll(dx, dy); }
+JNIEXPORT void JNICALL FN(touch)(JNIEnv *env, jclass cls, jint finger, jint phase, jint x, jint y, jint ts) {
+    (void)env; (void)cls;
+    henge_vm_touch(finger, phase, x, y, (uint32_t)ts);
+}
+JNIEXPORT void JNICALL FN(touchFrame)(JNIEnv *env, jclass cls, jint ts) { (void)env; (void)cls; henge_vm_touch_frame((uint32_t)ts); }
+JNIEXPORT void JNICALL FN(touchButton)(JNIEnv *env, jclass cls, jboolean down) { (void)env; (void)cls; henge_vm_touch_button(down); }
+
+JNIEXPORT void JNICALL FN(clipboardSet)(JNIEnv *env, jclass cls, jstring text) {
+    (void)cls;
+    const char *t = cstr(env, text);
+    if (t) henge_share_set_clipboard(t);
+    cstr_release(env, text, t);
+}
+JNIEXPORT jstring JNICALL FN(clipboardTake)(JNIEnv *env, jclass cls) {
+    (void)cls;
+    char *t = henge_share_take_clipboard();
+    if (!t) return NULL;
+    return jstr_free(env, t);
+}
+JNIEXPORT void JNICALL FN(shareFolder)(JNIEnv *env, jclass cls, jstring folder, jstring sock) {
+    (void)cls;
+    const char *f = cstr(env, folder), *s = cstr(env, sock);
+    henge_vm_share(f, s, NULL);
+    cstr_release(env, folder, f), cstr_release(env, sock, s);
+}
+
+/* ---- Display: a Vulkan swapchain on the app's Surface ------------------------ */
+
+static pthread_t present_thread;
+static atomic_int present_run;
+static ANativeWindow *present_window;
+static char present_driver[512];
+static atomic_int present_hz = 60;
+static atomic_uint_fast64_t presented;
+static char present_error[256];
+
+static void *present_main(void *arg) {
+    (void)arg;
+    char err[256] = "";
+    MtVkPresenter *p = mt_vk_presenter_create(present_driver[0] ? present_driver : NULL, present_window, 1, err, sizeof err);
+    if (!p) {
+        snprintf(present_error, sizeof present_error, "%s", err);
+        fprintf(stderr, "mitahoe: display: %s\n", err);
+        return NULL;
+    }
+    present_error[0] = 0;
+    uint8_t *packed = NULL;
+    size_t packed_cap = 0;
+    while (atomic_load(&present_run)) {
+        const uint8_t *px = NULL;
+        int w = 0, h = 0, stride = 0;
+        int ok = henge_vm_boot_display(&px, &w, &h, &stride) == 0; /* iBoot's and the kernel's framebuffer, before the GPU driver */
+        if (ok && w > 0 && h > 0) {
+            const uint8_t *src = px;
+            if (stride != w * 4) {
+                size_t need = (size_t)w * (size_t)h * 4;
+                if (need > packed_cap) { free(packed); packed = malloc(need); packed_cap = packed ? need : 0; }
+                if (packed) {
+                    for (int y = 0; y < h; y++) memcpy(packed + (size_t)y * w * 4, px + (size_t)y * stride, (size_t)w * 4);
+                    src = packed;
+                }
+            }
+            if (src && mt_vk_presenter_present_bgra(p, src, (uint32_t)w, (uint32_t)h) == 0) atomic_fetch_add(&presented, 1);
+            henge_vm_free_display(px);
+        }
+        int hz = atomic_load(&present_hz);
+        struct timespec ts = {0, 1000000000L / (hz > 0 ? hz : 60)};
+        nanosleep(&ts, NULL);
+    }
+    free(packed);
+    mt_vk_presenter_destroy(p);
+    return NULL;
+}
+
+JNIEXPORT void JNICALL FN(setSurface)(JNIEnv *env, jclass cls, jobject surface, jstring driver, jint hz) {
+    (void)cls;
+    if (atomic_exchange(&present_run, 0)) pthread_join(present_thread, NULL);
+    if (present_window) { ANativeWindow_release(present_window); present_window = NULL; }
+    if (!surface) return;
+    present_window = ANativeWindow_fromSurface(env, surface);
+    if (!present_window) return;
+    const char *d = cstr(env, driver);
+    snprintf(present_driver, sizeof present_driver, "%s", d ? d : "");
+    cstr_release(env, driver, d);
+    atomic_store(&present_hz, hz);
+    atomic_store(&present_run, 1);
+    pthread_create(&present_thread, NULL, present_main, NULL);
+}
+
+JNIEXPORT jlong JNICALL FN(framesPresented)(JNIEnv *env, jclass cls) { (void)env; (void)cls; return (jlong)atomic_load(&presented); }
+JNIEXPORT jstring JNICALL FN(displayError)(JNIEnv *env, jclass cls) { (void)cls; return (*env)->NewStringUTF(env, present_error); }

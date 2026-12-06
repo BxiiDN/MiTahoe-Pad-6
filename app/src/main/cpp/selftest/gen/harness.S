@@ -10,9 +10,11 @@
     .text
     .p2align 2
     .globl hv_native_run
+    .hidden hv_native_run
     .globl hv_native_return
+    .hidden hv_native_return
     .globl hv_native_cpu
-
+    .hidden hv_native_cpu
 hv_native_run:
     stp x29, x30, [sp, #-160]!
     stp x19, x20, [sp, #16]
@@ -24,8 +26,8 @@ hv_native_run:
     stp d10, d11, [sp, #112]
     stp d12, d13, [sp, #128]
     stp d14, d15, [sp, #144]
-    adrp x9, hv_native_cpu@PAGE
-    add x9, x9, hv_native_cpu@PAGEOFF
+    adrp x9, hv_native_cpu
+    add x9, x9, :lo12:hv_native_cpu
     str x0, [x9]
     mov x10, sp
     str x10, [x9, #8]
@@ -33,8 +35,8 @@ hv_native_run:
     br x1
 
 hv_native_return:
-    adrp x9, hv_native_cpu@PAGE
-    add x9, x9, hv_native_cpu@PAGEOFF
+    adrp x9, hv_native_cpu
+    add x9, x9, :lo12:hv_native_cpu
     ldr x10, [x9, #8]
     mov sp, x10
     ldp d14, d15, [sp, #144]

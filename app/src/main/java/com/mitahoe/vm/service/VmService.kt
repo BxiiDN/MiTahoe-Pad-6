@@ -1,0 +1,269 @@
+package com.mitahoe.vm.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import com.mitahoe.vm.MainActivity
+import com.mitahoe.vm.data.AppSettings
+import com.mitahoe.vm.data.HostLimits
+import com.mitahoe.vm.data.MacOSRelease
+import com.mitahoe.vm.data.VmConfig
+import com.mitahoe.vm.data.VmRepository
+import com.mitahoe.vm.engine.NativeBridge
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** What the app is doing with the machines right now, observed by the UI. */
+data class EngineStatus(
+    val runningVmId: String? = null,
+    val state: Int = NativeBridge.State.IDLE,
+    val task: String = "",            // what the foreground work is
+    val download: DownloadProgress = DownloadProgress(),
+    val downloadBuild: String? = null,
+    val installStep: Int = 0,
+    val installProgress: Double = 0.0,
+    val error: String? = null,
+    val exitReason: String = "",
+)
+
+/**
+ * Keeps the virtual Mac (and long downloads and installs) alive while the app is in the
+ * background: a foreground service with a wake lock, as Android requires for long work.
+ */
+class VmService : Service() {
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Virtual machine", NotificationManager.IMPORTANCE_LOW))
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val text = intent?.getStringExtra("text") ?: "MiTahoe is working"
+        val pi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val n: Notification = Notification.Builder(this, CHANNEL)
+            .setContentTitle("MiTahoe")
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentIntent(pi)
+            .setOngoing(true)
+            .build()
+        if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        else startForeground(1, n)
+        if (wake == null) {
+            wake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MiTahoe:vm").apply { acquire() }
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        wake?.let { if (it.isHeld) it.release() }
+        wake = null
+        super.onDestroy()
+    }
+
+    private var wake: PowerManager.WakeLock? = null
+
+    companion object {
+        private const val CHANNEL = "vm"
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        private val _status = MutableStateFlow(EngineStatus())
+        val status: StateFlow<EngineStatus> = _status
+        private var downloadJob: Job? = null
+        private var monitorJob: Job? = null
+
+        private fun update(f: (EngineStatus) -> EngineStatus) { _status.value = f(_status.value) }
+
+        fun foreground(context: Context, text: String) {
+            val i = Intent(context, VmService::class.java).putExtra("text", text)
+            context.startForegroundService(i)
+        }
+
+        fun background(context: Context) {
+            if (_status.value.runningVmId == null && downloadJob?.isActive != true) context.stopService(Intent(context, VmService::class.java))
+        }
+
+        // ---- Downloads ------------------------------------------------------------
+
+        fun ipswFile(settings: AppSettings, r: MacOSRelease) = File(settings.ipswDir, "UniversalMac_${r.version}_${r.build}_Restore.ipsw")
+
+        fun startDownload(context: Context, r: MacOSRelease, then: ((File) -> Unit)? = null) {
+            if (downloadJob?.isActive == true) return
+            val settings = AppSettings(context)
+            foreground(context, "Downloading ${r.name} ${r.version}")
+            update { it.copy(downloadBuild = r.build, task = "download", error = null) }
+            downloadJob = scope.launch {
+                try {
+                    val f = Downloader.download(r.url, ipswFile(settings, r), r.sha1) { p -> update { it.copy(download = p) } }
+                    then?.invoke(f)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    // paused
+                } catch (e: Exception) {
+                    update { it.copy(error = e.message) }
+                } finally {
+                    update { it.copy(task = "") }
+                    background(context)
+                }
+            }
+        }
+
+        fun pauseDownload() { downloadJob?.cancel() }
+
+        // ---- Boot ROM ---------------------------------------------------------------
+
+        /** Fetches AVPBooter from Apple's macOS 14.6.1 restore image (one range request) the first time. */
+        suspend fun ensureBootRom(settings: AppSettings): File = withContext(Dispatchers.IO) {
+            val f = settings.bootRom
+            if (f.isFile && NativeBridge.bootromGenuine(f.readBytes())) return@withContext f
+            f.parentFile?.mkdirs()
+            val off = NativeBridge.bootromBlockOffset()
+            val len = NativeBridge.bootromBlockLength()
+            var last = "no answer"
+            repeat(3) { attempt ->
+                try {
+                    val c = URL(NativeBridge.bootromUrl()).openConnection() as HttpURLConnection
+                    c.setRequestProperty("Range", "bytes=$off-${off + len - 1}")
+                    c.connectTimeout = 20000
+                    c.readTimeout = 60000
+                    if (c.responseCode != 206) { last = "HTTP ${c.responseCode}"; return@repeat }
+                    val block = c.inputStream.use { it.readBytes() }
+                    if (block.size != len) { last = "${block.size} bytes"; return@repeat }
+                    val rom = NativeBridge.bootromUnpack(block) ?: throw IllegalStateException("The boot ROM from Apple was not what MiTahoe expected; not used.")
+                    f.writeBytes(rom)
+                    return@withContext f
+                } catch (e: IllegalStateException) {
+                    throw e
+                } catch (e: Exception) {
+                    last = e.message ?: e.toString()
+                }
+                delay(1000L * (attempt + 1))
+            }
+            throw java.io.IOException("Could not get the boot ROM from Apple ($last)")
+        }
+
+        // ---- Install and run ---------------------------------------------------------
+
+        private fun prepareEngine(context: Context, vm: VmConfig) {
+            val s = AppSettings(context)
+            if (s.logToFile) NativeBridge.setLogFile(s.logFile.path)
+            NativeBridge.setJitCacheMb(s.jitCacheMb)
+            NativeBridge.setDisplay(vm.width, vm.height, 0, 0)
+        }
+
+        private fun ramFor(context: Context, vm: VmConfig): Long {
+            val safe = HostLimits.safeGuestRamMb(context, AppSettings(context).jitCacheMb)
+            return minOf(vm.ramMb, safe).toLong()
+        }
+
+        fun install(context: Context, vm: VmConfig, ipsw: File) {
+            val repo = VmRepository(context)
+            val settings = AppSettings(context)
+            foreground(context, "Installing macOS on ${vm.name}")
+            update { it.copy(task = "install", runningVmId = vm.id, error = null, installStep = 0, installProgress = 0.0) }
+            scope.launch {
+                try {
+                    Downloader.validateIpsw(ipsw)?.let { throw IllegalArgumentException(it) }
+                    val rom = ensureBootRom(settings)
+                    prepareEngine(context, vm)
+                    repo.workDir(vm).mkdirs()
+                    val err = NativeBridge.vmInstall(rom.path, repo.disk(vm).path, repo.aux(vm).path, vm.ecid, ipsw.path,
+                        repo.workDir(vm).path, ramFor(context, vm), vm.cpus)
+                    if (err != null) throw IllegalStateException(err)
+                    watch(context, vm, installing = true)
+                } catch (e: Exception) {
+                    update { it.copy(task = "", runningVmId = null, error = e.message) }
+                    background(context)
+                }
+            }
+        }
+
+        fun start(context: Context, vm: VmConfig) {
+            val repo = VmRepository(context)
+            val settings = AppSettings(context)
+            foreground(context, "${vm.name} is running")
+            update { it.copy(task = "boot", runningVmId = vm.id, error = null) }
+            scope.launch {
+                try {
+                    val rom = ensureBootRom(settings)
+                    prepareEngine(context, vm)
+                    val saved = repo.savedState(vm)
+                    val err = if (saved.isFile) {
+                        NativeBridge.vmResume(rom.path, repo.disk(vm).path, repo.aux(vm).path, vm.ecid, vm.seed,
+                            ramFor(context, vm), vm.cpus, saved.path, vm.id).also { if (it == null) saved.delete() }
+                    } else {
+                        NativeBridge.vmBoot(rom.path, repo.disk(vm).path, repo.aux(vm).path, vm.ecid, vm.seed, ramFor(context, vm), vm.cpus)
+                    }
+                    if (err != null) throw IllegalStateException(err)
+                    watch(context, vm, installing = false)
+                } catch (e: Exception) {
+                    update { it.copy(task = "", runningVmId = null, error = e.message) }
+                    background(context)
+                }
+            }
+        }
+
+        private fun watch(context: Context, vm: VmConfig, installing: Boolean) {
+            monitorJob?.cancel()
+            monitorJob = scope.launch {
+                while (true) {
+                    val st = NativeBridge.vmState()
+                    val p = NativeBridge.installProgress()
+                    update { it.copy(state = st, installStep = p[0].toInt(), installProgress = p[1]) }
+                    if (st == NativeBridge.State.STOPPED || st == NativeBridge.State.IDLE) break
+                    delay(500)
+                }
+                val reason = NativeBridge.vmExitReason()
+                if (installing) {
+                    // host/install.h: step 100 is HV_INSTALL_DONE, 101 HV_INSTALL_FAILED.
+                    val step = NativeBridge.installProgress()[0].toInt()
+                    if (step == 100) VmRepository(context).save(vm.copy(installed = true, macosVersion = vm.macosVersion))
+                    else update { it.copy(error = "The install did not finish (step $step, $reason). See Diagnostics > Log.") }
+                }
+                update { it.copy(task = "", runningVmId = null, exitReason = reason) }
+                background(context)
+            }
+        }
+
+        fun stop() { scope.launch { NativeBridge.vmStop() } }
+
+        fun suspend(context: Context, vm: VmConfig) {
+            scope.launch {
+                val err = NativeBridge.vmSuspend(VmRepository(context).savedState(vm).path, vm.id)
+                if (err != null) update { it.copy(error = err) }
+            }
+        }
+
+        fun pause() { scope.launch { NativeBridge.vmPause()?.let { e -> update { it.copy(error = e) } } } }
+        fun resume() { scope.launch { NativeBridge.vmContinue() } }
+
+        fun restart(context: Context, vm: VmConfig) {
+            scope.launch {
+                NativeBridge.vmStop()
+                while (NativeBridge.vmState() == NativeBridge.State.RUNNING) delay(200)
+                start(context, vm)
+            }
+        }
+
+        fun clearError() = update { it.copy(error = null) }
+    }
+}

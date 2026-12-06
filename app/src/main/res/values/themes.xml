@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.MiTahoe" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF05070D</item>
+        <item name="android:statusBarColor">#FF05070D</item>
+        <item name="android:navigationBarColor">#FF05070D</item>
+    </style>
+    <style name="Theme.MiTahoe.Fullscreen" parent="Theme.MiTahoe">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:windowBackground">#FF000000</item>
+    </style>
+</resources>
