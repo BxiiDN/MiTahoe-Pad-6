@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.3.0-alpha — 2026-12-07 (pre-release eksperimental)
+### Jaringan dan suara
+- **NAT virtual**: libslirp 4.9.1 + inti GLib dibangun untuk Android oleh CI dan dipakai `net_slirp.c` Henge. DNS guest
+  (10.0.2.3) dijawab resolver Android (`android_res_nsend`: jaringan aktif, Private DNS, VPN), karena Android tidak punya
+  `/etc/resolv.conf`.
+- **Audio AAudio**: speaker (tarik dari ring virtio-snd, S16/S32/float) dan **mikrofon** (stream input baru di virtio-snd,
+  opsional per mesin, butuh izin). Stream dibuka ulang otomatis saat rute audio berubah.
+### Penyimpanan
+- **QCOW2 langsung** sebagai disk berjalan (v3; baca/tulis, cluster terkompresi dan nol, rantai backing file); refcount
+  dibangun ulang saat ditutup. Diuji terhadap model dan diperiksa `qemu-img check`/`compare` di CI.
+- **Snapshot copy-on-write**: instan (disk dibekukan, overlay QCOW2 tipis menampung tulisan), kembali ke snapshot, hapus
+  yang terbaru, gabungkan semua.
+- Ukuran disk bebas (ketik GB, hingga 2048) untuk disk utama, perbesaran, dan disk kedua.
+### GPU dan tampilan
+- Mode tampilan diatur host (16:10 untuk tablet, ukuran panel 237×148 mm); macOS bisa ganti resolusi saat berjalan dan
+  layar mengikuti.
+- Self-test GPU di perangkat: AIR buatan tangan → SPIR-V → GPU tablet (segitiga dengan cek piksel, compute dengan hasil
+  diketahui), per driver (Turnip dan Qualcomm), di proses anak.
+- Suspend ke file ditolak saat GPU aktif (pvg-vulkan belum punya format simpan) alih-alih menulis file yang tidak bisa
+  dilanjutkan; layar yang tersembunyi menjeda Mac di memori (GPU tetap utuh).
+### CPU
+- FCMLA/FCADD half-precision: FP16 perangkat keras di bawah FPCR guest; tanpa itu, round-to-odd di double. Jalur lama
+  (FMA float lalu konversi) membulatkan dua kali — kasus uji membuktikannya.
+- Uji LSE2 dan SMP di level guest (melalui JIT, 4 CPU guest, tanpa update yang hilang).
+### Diagnostics
+- **Run All Diagnostics** dan **Export Report** (JSON ke Download/MiTahoe + menu bagikan): CPU, JIT, MMU, SMP, LSE2,
+  Vulkan (dua driver), Metal/GPU rendering, installer, input, audio, jaringan, penyimpanan.
+### Instalasi
+- Instalasi otomatis: unduh macOS Tahoe terbaru dari katalog Apple dan pasang sendiri setelah terverifikasi; manual tetap
+  dengan memilih IPSW.
+### CI
+- Suite engine (CPU/JIT/MMU/LSE2/SMP) dibangun dan dijalankan di mesin arm64 asli (Linux, bukan Android).
+
 ## 0.2.0-alpha — 2026-12-07 (pre-release eksperimental)
 ### GPU
 - Perintah Metal guest kini **dieksekusi**: perangkat PVG diganti pvg-vulkan (medfa12) dengan penerjemah AIR→SPIR-V metal2vulkan

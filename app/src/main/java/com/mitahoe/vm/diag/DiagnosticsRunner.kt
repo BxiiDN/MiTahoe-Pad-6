@@ -91,7 +91,8 @@ class DiagnosticsRunner(private val context: Context) {
             timed("Metal / GPU rendering", label) {
                 if (vmRunning) return@timed Triple(Status.SKIP, "a Mac is running (its GPU must not be shared with the test)", null)
                 val r = HostLimits.parse(NativeBridge.gpuSelftest(icd))
-                val passed = r.optInt("passed"), of = r.optInt("of", 3)
+                val passed = r.optInt("passed")
+                val of = r.optInt("of", 3)
                 val parts = listOf("translate", "render", "compute").joinToString(" · ") { k ->
                     val o = r.optJSONObject(k); "$k ${if (o?.optBoolean("ok") == true) "ok" else "FAILED"}" +
                         (o?.optString("detail")?.takeIf { it.isNotEmpty() && o.optBoolean("ok") != true }?.let { " ($it)" } ?: "") +
@@ -127,7 +128,7 @@ class DiagnosticsRunner(private val context: Context) {
         timed("Input", "Input devices") {
             val im = context.getSystemService(Context.INPUT_SERVICE) as InputManager
             val devs = im.inputDeviceIds.mapNotNull { im.getInputDevice(it) }.filter { !it.isVirtual }
-            fun has(src: Int) = devs.any { it.sources and src == src }
+            fun has(src: Int) = devs.any { (it.sources and src) == src }
             val touch = has(InputDevice.SOURCE_TOUCHSCREEN)
             val kb = devs.any { it.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC }
             val mouse = has(InputDevice.SOURCE_MOUSE)
