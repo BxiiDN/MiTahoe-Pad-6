@@ -29,6 +29,9 @@ for f in harness.S jit_programs.S mem_programs.S exc_programs.S classify_cases.s
   $CC -c -march=armv8.5-a+sha3+fp16fml+fp16+sb+flagm -I"$S/selftest/gen" "$S/selftest/gen/$f" -o "$B/$f.o"; objs+=("$B/$f.o")
 done
 $CC -c -march=armv8.5-a+sha3+fp16fml+fp16+sb+flagm -I"$S/selftest/gen" "$S/selftest/lse2/lse2_programs.S" -o "$B/lse2_programs.o"
+# The JIT's entry and exit thunks (hv_enter, hv_exit, helper thunks), the ELF version of Henge's enter.S.
+$CC -c $INC "$S/port/src/enter_elf.S" -o "$B/enter_elf.o"
+objs+=("$B/enter_elf.o")
 objs+=("$B/lse2_programs.o")
 for t in classify operands jit mem mmu exc jit_region dt_fixup; do cc1 "$H/tests/test_$t.c" -Dmain=mitahoe_test_${t}_main; done
 cc1 "$S/selftest/lse2/test_lse2_guest.c" -Dmain=mitahoe_test_lse2_main
