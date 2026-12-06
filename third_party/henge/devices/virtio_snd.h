@@ -48,7 +48,24 @@ typedef struct HvVirtioSnd {
     uint64_t pending_end[HV_VSND_PENDING]; /* `written` after this buffer's data */
     uint32_t phead, pcopy, ptail; /* pcopy: next one whose audio is not yet in the ring */
     uint64_t underruns, xfers;
+    /* MiTahoe: an optional input stream (stream 1, the microphone). Capture buffers from the guest are
+       completed at the stream's rate by the clock; their audio is whatever the host backend pushed (silence
+       when there is none or it is behind). */
+    int has_input;
+    HvVirtioSndBackend in_backend;
+    unsigned in_channels, in_format, in_rate_hz, in_frame_bytes;
+    int in_prepared, in_running;
+    uint8_t *in_ring; /* written by the backend thread, read by the CPU thread */
+    _Atomic uint64_t in_written, in_read;
+    HvVirtqElem rx_pending[HV_VSND_PENDING];
+    uint32_t rx_head, rx_tail;
+    uint64_t in_clock_ns, in_bytes_done, in_underruns, in_xfers;
 } HvVirtioSnd;
+
+/* Before hv_virtio_snd_create: whether the device offers an input stream (a microphone). Off unless set. */
+void hv_virtio_snd_set_input(int on);
+/* Backend thread: captured PCM, in the input stream's own format. Overruns drop the oldest audio. */
+void hv_virtio_snd_push(HvVirtioSnd *d, const void *buf, uint32_t len);
 
 HvVirtioSnd *hv_virtio_snd_create(HvMachine *m, HvPcie *bus);
 /* CPU thread, each tick: return played buffers to the guest. */

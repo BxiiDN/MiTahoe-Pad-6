@@ -18,6 +18,7 @@ data class VmConfig(
     val cpuBackend: String = "auto",    // "auto" (KVM when usable, else JIT), "jit", "kvm"
     val perfMode: String = "balanced",  // "performance", "balanced", "powersave"
     val audio: Boolean = true,
+    val microphone: Boolean = false,
     val network: Boolean = true,
     val sharedFolder: String = "",
     val inputMode: String = "trackpad", // "trackpad" or "mouse"
@@ -31,7 +32,7 @@ data class VmConfig(
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id); put("name", name); put("ramMb", ramMb); put("cpus", cpus); put("diskGb", diskGb)
         put("secondDiskGb", secondDiskGb); put("width", width); put("height", height); put("refreshHz", refreshHz)
-        put("gpuDriver", gpuDriver); put("cpuBackend", cpuBackend); put("perfMode", perfMode); put("audio", audio)
+        put("gpuDriver", gpuDriver); put("cpuBackend", cpuBackend); put("perfMode", perfMode); put("audio", audio); put("microphone", microphone)
         put("network", network); put("sharedFolder", sharedFolder); put("inputMode", inputMode)
         put("ecid", ecid.toString()); put("seed", seed.toString()); put("installed", installed)
         put("macosVersion", macosVersion); put("storageRoot", storageRoot); put("createdAt", createdAt)
@@ -52,6 +53,7 @@ data class VmConfig(
             cpuBackend = o.optString("cpuBackend", "auto"),
             perfMode = o.optString("perfMode", "balanced"),
             audio = o.optBoolean("audio", true),
+            microphone = o.optBoolean("microphone", false),
             network = o.optBoolean("network", true),
             sharedFolder = o.optString("sharedFolder", ""),
             inputMode = o.optString("inputMode", "trackpad"),

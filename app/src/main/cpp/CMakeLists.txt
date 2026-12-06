@@ -99,9 +99,24 @@ set(ENGINE_SRC
     ${HENGE}/host/install.c ${HENGE}/ios/Henge/Native/henge-vm.c
     ${PORT}/src/mach_compat.c ${PORT}/src/jit_region_android.c ${PORT}/src/dispatch_compat.c
     ${PORT}/src/posix_compat.c ${PORT}/src/commoncrypto_mbedtls.c ${PORT}/src/host_stubs_android.c
-    ${PORT}/src/henge_android_jit.c ${PORT}/src/hostemu.c ${PORT}/src/lse2_emu.c ${PORT}/src/perf_android.c ${PORT}/src/enter_elf.S
+    ${PORT}/src/henge_android_jit.c ${PORT}/src/hostemu.c ${PORT}/src/lse2_emu.c ${PORT}/src/perf_android.c ${PORT}/src/audio_aaudio.c ${PORT}/src/dns_frame.c ${PORT}/src/enter_elf.S
     ${NATIVE}/pvg_medfa.c)
+# Virtual NAT: libslirp and GLib, built for Android by CI (tools/build-slirp-android.sh) into prebuilt/slirp.
+set(SLIRP ${CMAKE_CURRENT_SOURCE_DIR}/prebuilt/slirp)
+if(EXISTS ${SLIRP}/lib/libslirp.a)
+    list(APPEND ENGINE_SRC ${HENGE}/host/net_slirp.c ${PORT}/src/dns_proxy_android.c)
+    set(HAVE_SLIRP ON)
+    message(STATUS "Virtual NAT: libslirp from ${SLIRP}")
+elseif(MITAHOE_REQUIRE_SLIRP)
+    message(FATAL_ERROR "MITAHOE_REQUIRE_SLIRP is set but ${SLIRP}/lib/libslirp.a is missing")
+else()
+    message(WARNING "No libslirp in ${SLIRP}: this build has no guest network")
+endif()
 add_library(engine OBJECT ${ENGINE_SRC})
+if(HAVE_SLIRP)
+    target_compile_definitions(engine PUBLIC MITAHOE_SLIRP)
+    target_include_directories(engine PRIVATE ${SLIRP}/include)
+endif()
 target_include_directories(engine PUBLIC
     ${MEDFA}/pvg-vulkan/crates/pvg-vulkan/include
     ${PORT}/compat ${PORT}/include ${HENGE}/core ${HENGE}/host ${HENGE}/devices ${HENGE}/ios/Henge/Native ${NATIVE}
@@ -171,5 +186,9 @@ target_compile_definitions(mitahoe PRIVATE MITAHOE_HOSTEMU)
 target_compile_options(mitahoe PRIVATE -include ${PORT}/compat/mitahoe_compat.h -fblocks -Wall)
 add_dependencies(mitahoe pvg_vulkan_rs)
 # Rust's std for Android needs these from the NDK (cargo --print native-static-libs).
-target_link_libraries(mitahoe PRIVATE pvg_vulkan zip lzfse mbedtls_all blocksruntime ZLIB::ZLIB android log dl m unwind)
+if(HAVE_SLIRP)
+    file(GLOB SLIRP_LIBS ${SLIRP}/lib/libslirp.a ${SLIRP}/lib/libglib-2.0.a ${SLIRP}/lib/libpcre2-8.a)
+    target_link_libraries(mitahoe PRIVATE ${SLIRP_LIBS})
+endif()
+target_link_libraries(mitahoe PRIVATE aaudio pvg_vulkan zip lzfse mbedtls_all blocksruntime ZLIB::ZLIB android log dl m unwind)
 target_link_options(mitahoe PRIVATE -Wl,--no-undefined -Wl,-z,max-page-size=16384)

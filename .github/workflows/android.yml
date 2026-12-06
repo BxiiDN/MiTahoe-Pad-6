@@ -46,6 +46,11 @@ jobs:
         run: |
           clang -std=gnu11 -O2 -Wall -mcx16 -I../include test_lse2.c ../src/lse2_emu.c -lpthread -latomic -o test_lse2
           ./test_lse2
+      - name: test_dns_frame (the guest's DNS framing for Android's resolver)
+        working-directory: app/src/main/cpp/port
+        run: |
+          clang -std=gnu11 -O1 -Wall -Iinclude tests/test_dns_frame.c src/dns_frame.c -o test_dns_frame
+          ./test_dns_frame
       - name: test_qcow2 (QCOW2 v2/v3, 4 KB and 64 KB clusters, compressed and zero clusters -> raw sparse)
         working-directory: app/src/main/cpp/native
         run: |
@@ -208,12 +213,42 @@ jobs:
           name: turnip-android
           path: out-turnip/*
 
+  slirp:
+    name: libslirp + GLib for Android (virtual NAT)
+    runs-on: ubuntu-24.04
+    env:
+      GLIB_TAG: '2.84.1'
+      SLIRP_TAG: v4.9.1
+    steps:
+      - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: out-slirp
+          key: slirp-${{ env.SLIRP_TAG }}-glib-${{ env.GLIB_TAG }}-android29-${{ hashFiles('tools/build-slirp-android.sh') }}
+      - name: Build tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          SDKM=$(ls -d $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "ndk;$NDK_VERSION" > /dev/null
+          sudo apt-get install -y ninja-build pkg-config
+          pip3 install --break-system-packages "meson>=1.4" packaging
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION WORK=$RUNNER_TEMP/slirp tools/build-slirp-android.sh "$GLIB_TAG" "$SLIRP_TAG" out-slirp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: slirp-android
+          path: out-slirp/
+
   apk:
     name: APK (arm64-v8a)
     runs-on: ubuntu-24.04
-    needs: [host-tests, llvm-dis, turnip]
+    needs: [host-tests, llvm-dis, turnip, slirp]
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/cargo-target
+      MITAHOE_REQUIRE_SLIRP: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -243,6 +278,11 @@ jobs:
           pattern: '{turnip-android,llvm-dis-android}'
           path: gpu-bin
           merge-multiple: true
+      - name: Virtual NAT libraries (libslirp, GLib)
+        uses: actions/download-artifact@v4
+        with:
+          name: slirp-android
+          path: app/src/main/cpp/prebuilt/slirp
       - name: Put them in the APK's native libraries
         run: |
           mkdir -p app/src/main/jniLibs/arm64-v8a
@@ -291,7 +331,7 @@ jobs:
           done
           echo "JNI functions: $($NM -D --defined-only $SO | grep -c Java_com_mitahoe)"
           # The GPU device and translator are linked in, not just declared.
-          for s in pvg_vulkan_qemu_device_create pvg_vulkan_mitahoe_counters hv_pvg_lite_create; do
+          for s in pvg_vulkan_qemu_device_create pvg_vulkan_mitahoe_counters hv_pvg_lite_create slirp_new hv_dns_proxy_take hv_audio_attach; do
             $NM --defined-only $SO 2>/dev/null | grep -q " $s$" || $NM -D --defined-only $SO | grep -q " $s$" || { echo "missing $s"; exit 1; }
           done
           ls -la check/lib/arm64-v8a/

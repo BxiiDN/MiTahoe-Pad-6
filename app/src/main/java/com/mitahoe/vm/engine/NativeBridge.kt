@@ -70,6 +70,10 @@ object NativeBridge {
     @JvmStatic external fun shareFolder(folder: String, socketPath: String)
 
     // GPU: driver to load, AIR disassembler, translator's temporary directory (read when the machine's GPU starts)
+    /** Before boot: whether the guest's sound device has a microphone input. */
+    @JvmStatic external fun setAudioInput(on: Boolean)
+    /** Diagnostics: AAudio speaker (input=false) or microphone (true) for [ms]; JSON. */
+    @JvmStatic external fun audioProbe(input: Boolean, ms: Int): String
     /** 0 powersave (little cores), 1 balanced (big cores), 2 performance (big cores, highest priority). */
     @JvmStatic external fun setPerfMode(mode: Int)
     @JvmStatic external fun setGpuEnv(icdPath: String?, llvmDisPath: String?, tmpDir: String?)

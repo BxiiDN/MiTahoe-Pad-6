@@ -11,3 +11,4 @@ app/src/main/jniLibs/
 cargo-target/
 gpu-bin/
 gpu-spv/
+app/src/main/cpp/prebuilt/

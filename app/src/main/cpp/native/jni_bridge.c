@@ -23,6 +23,10 @@
 #include "mitahoe_lse2.h"
 #include "mitahoe_perf.h"
 #include "qcow2.h"
+#include "mitahoe_audio.h"
+#include "virtio_snd.h"
+#include "dns_proxy.h"
+#include "net_slirp.h"
 #include "mitahoe_native.h"
 #include "vk/mt_vulkan.h"
 
@@ -317,6 +321,14 @@ JNIEXPORT jstring JNICALL FN(vmStats)(JNIEnv *env, jclass cls) {
     /* Unaligned atomics inside 16 bytes the engine performed for the guest (LSE2). */
     n += snprintf(s + n, 4096 - (size_t)n, ",\"LSE2\":%llu},\"perf\":", (unsigned long long)mitahoe_lse2_fixups());
     n += mitahoe_perf_describe(s + n, 4096 - (size_t)n - 2);
+    uint64_t dns_a = 0, dns_h = 0, dns_t = 0;
+    hv_dns_proxy_stats(&dns_a, &dns_h, &dns_t);
+    n += snprintf(s + n, 4096 - (size_t)n,
+                  ",\"net\":{\"built\":%s,\"tx_frames\":%llu,\"rx_frames\":%llu,\"dns_answered\":%llu,\"dns_handed_back\":%llu,"
+                  "\"dns_timed_out\":%llu},\"audio\":",
+                  mitahoe_net_built() ? "true" : "false", (unsigned long long)hv_net_tx_frames, (unsigned long long)hv_net_rx_frames,
+                  (unsigned long long)dns_a, (unsigned long long)dns_h, (unsigned long long)dns_t);
+    n += mitahoe_audio_describe(s + n, 4096 - (size_t)n - 2);
     snprintf(s + n, 4096 - (size_t)n, "}");
     return jstr_free(env, s);
 }
@@ -340,6 +352,19 @@ JNIEXPORT jlongArray JNICALL FN(diskQcow2Progress)(JNIEnv *env, jclass cls) {
     jlongArray a = (*env)->NewLongArray(env, 2);
     if (a) (*env)->SetLongArrayRegion(env, a, 0, 2, v);
     return a;
+}
+
+int mitahoe_net_built(void);
+
+/* Before boot: whether the guest gets a microphone (an input stream on its sound device). */
+JNIEXPORT void JNICALL FN(setAudioInput)(JNIEnv *env, jclass cls, jboolean on) { (void)env; (void)cls; hv_virtio_snd_set_input(on); }
+
+/* Diagnostics: play a short tone (input false) or capture (input true) through AAudio, without a guest. */
+JNIEXPORT jstring JNICALL FN(audioProbe)(JNIEnv *env, jclass cls, jboolean input, jint ms) {
+    (void)cls;
+    char buf[512];
+    mitahoe_audio_probe(input, ms, buf, sizeof buf);
+    return (*env)->NewStringUTF(env, buf);
 }
 
 /* 0 powersave, 1 balanced, 2 performance: where the guest's CPU threads run and at what priority. */

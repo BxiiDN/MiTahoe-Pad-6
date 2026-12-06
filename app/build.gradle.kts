@@ -19,6 +19,8 @@ android {
         externalNativeBuild {
             cmake {
                 arguments += listOf("-DANDROID_STL=none", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON")
+                // CI: a release without the virtual NAT is a build error, not a silent loss of the network.
+                if (System.getenv("MITAHOE_REQUIRE_SLIRP") == "1") arguments += "-DMITAHOE_REQUIRE_SLIRP=ON"
             }
         }
     }

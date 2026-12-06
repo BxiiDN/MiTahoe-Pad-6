@@ -207,6 +207,9 @@ fun CreateVmScreen(onCreated: () -> Unit) {
     var backend by remember { mutableStateOf("auto") }
     var perf by remember { mutableStateOf("balanced") }
     var audio by remember { mutableStateOf(true) }
+    var mic by remember { mutableStateOf(false) }
+    val askMic = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted -> mic = granted }
     var net by remember { mutableStateOf(true) }
     var input by remember { mutableStateOf("trackpad") }
     var root by remember { mutableStateOf(settings.defaultStorageRoot) }
@@ -261,7 +264,14 @@ fun CreateVmScreen(onCreated: () -> Unit) {
                 FilterChip(selected = driver == "system", onClick = { driver = "system" }, label = { Text("Vulkan: Qualcomm (system)") })
                 settings.drivers().keys.forEach { d -> FilterChip(selected = driver == d, onClick = { driver = d }, label = { Text("Vulkan: $d") }) }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) { Switch(audio, { audio = it }); Text("  Audio") }
+            Row(verticalAlignment = Alignment.CenterVertically) { Switch(audio, { audio = it }); Text("  Audio (speaker)") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(mic && audio, { on ->
+                    if (!on) mic = false
+                    else if (context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) mic = true
+                    else askMic.launch(android.Manifest.permission.RECORD_AUDIO)
+                }, enabled = audio); Text("  Microphone")
+            }
             Row(verticalAlignment = Alignment.CenterVertically) { Switch(net, { net = it }); Text("  Network (virtual NAT)") }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = input == "trackpad", onClick = { input = "trackpad" }, label = { Text("Touch as trackpad") })
@@ -273,7 +283,7 @@ fun CreateVmScreen(onCreated: () -> Unit) {
             busy = true
             val gb = customDisk.toIntOrNull() ?: disk
             val vm = VmConfig(name = name.ifBlank { "macOS" }, ramMb = ram, cpus = cpus, diskGb = gb, width = res.first, height = res.second,
-                refreshHz = hz, gpuDriver = driver, cpuBackend = backend, perfMode = perf, audio = audio, network = net,
+                refreshHz = hz, gpuDriver = driver, cpuBackend = backend, perfMode = perf, audio = audio, microphone = mic && audio, network = net,
                 inputMode = input, storageRoot = root)
             repo.create(vm).onSuccess { onCreated() }.onFailure { error = it.message }
             busy = false
