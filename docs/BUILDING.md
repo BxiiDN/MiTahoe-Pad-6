@@ -23,3 +23,7 @@ python3 tools/gen_elf_tests.py && git diff --exit-code app/src/main/cpp/selftest
 ```
 `tools/android-xcc-check.sh` adalah pembungkus clang untuk kompilasi silang terhadap header bionic AOSP (tanpa NDK),
 dipakai selama pengembangan.
+
+## Membuat rilis
+GitHub → **Actions → Build MiTahoe → Run workflow**, isi `release_tag` (mis. `v0.1.0-alpha`) → workflow mem-build APK lalu membuat
+GitHub Release **pre-release** berisi `MiTahoe-arm64-v8a.apk` dan `.sha256`. Push tag `v*` atau menerbitkan rilis dari UI juga memicu hal yang sama.
