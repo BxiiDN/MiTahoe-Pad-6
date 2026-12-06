@@ -189,7 +189,7 @@ target_compile_options(mitahoe PRIVATE -include ${PORT}/compat/mitahoe_compat.h 
 add_dependencies(mitahoe pvg_vulkan_rs)
 # Rust's std for Android needs these from the NDK (cargo --print native-static-libs).
 if(HAVE_SLIRP)
-    file(GLOB SLIRP_LIBS ${SLIRP}/lib/libslirp.a ${SLIRP}/lib/libglib-2.0.a ${SLIRP}/lib/libpcre2-8.a)
+    file(GLOB SLIRP_LIBS ${SLIRP}/lib/libslirp.a ${SLIRP}/lib/libglib-2.0.a ${SLIRP}/lib/libpcre2-8.a ${SLIRP}/lib/libintl.a)
     target_link_libraries(mitahoe PRIVATE ${SLIRP_LIBS})
 endif()
 target_link_libraries(mitahoe PRIVATE aaudio pvg_vulkan zip lzfse mbedtls_all blocksruntime ZLIB::ZLIB android log dl m unwind)

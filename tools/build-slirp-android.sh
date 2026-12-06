@@ -53,6 +53,9 @@ export PKG_CONFIG_LIBDIR=$WORK/nonexistent
 ninja -C build-glib glib/libglib-2.0.a
 PCRE=$(cd build-glib && ninja -t targets all | grep -oE '^subprojects/pcre2[^:]*/libpcre2-8\.a' | head -1 || true)
 [ -n "$PCRE" ] && ninja -C build-glib "$PCRE"
+# GLib's gettext calls go through proxy-libintl (a stub library) when there is no libintl, even with NLS off.
+INTL=$(cd build-glib && ninja -t targets all | grep -oE '^subprojects/proxy-libintl[^:]*/libintl\.a' | head -1 || true)
+[ -n "$INTL" ] && ninja -C build-glib "$INTL"
 GVER=$(grep -oE "version *: *'[0-9.]+'" glib/meson.build | head -1 | grep -oE '[0-9.]+')
 
 # A pkg-config file for that build tree, so libslirp's meson finds it without an install.
@@ -62,7 +65,7 @@ Name: GLib
 Description: GLib core (static, build tree)
 Version: $GVER
 Cflags: -I$WORK/glib -I$WORK/glib/glib -I$WORK/build-glib/glib -I$WORK/build-glib
-Libs: $WORK/build-glib/glib/libglib-2.0.a ${PCRE:+$WORK/build-glib/$PCRE} -llog
+Libs: $WORK/build-glib/glib/libglib-2.0.a ${PCRE:+$WORK/build-glib/$PCRE} ${INTL:+$WORK/build-glib/$INTL} -llog
 PC
 
 # ---- libslirp ----
@@ -74,6 +77,7 @@ ninja -C build-slirp libslirp.a
 # ---- output ----
 cp build-slirp/libslirp.a build-glib/glib/libglib-2.0.a "$OUT/lib/"
 [ -n "$PCRE" ] && cp "build-glib/$PCRE" "$OUT/lib/"
+[ -n "$INTL" ] && cp "build-glib/$INTL" "$OUT/lib/libintl.a"
 cp libslirp/src/libslirp.h "$OUT/include/"
 cp "$(find build-slirp -name libslirp-version.h | head -1)" "$OUT/include/"
 # GLib's public headers, which libslirp.h includes.
