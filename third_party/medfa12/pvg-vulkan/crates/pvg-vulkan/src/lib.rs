@@ -72,6 +72,8 @@ pub mod contract;
 /// may only narrow what it does — see the module doc.
 pub mod env;
 pub mod model;
+pub mod mitahoe_display;
+pub mod mitahoe_selftest;
 /// Crate-wide observability: the always-on fail sink and the decline
 /// vocabulary. Above `runtime/` because every subsystem owes the reader a
 /// reason, and `translate/` + `caps/` must be able to name one without

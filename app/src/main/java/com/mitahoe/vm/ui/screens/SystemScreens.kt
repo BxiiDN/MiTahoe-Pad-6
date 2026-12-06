@@ -345,6 +345,7 @@ fun SettingsScreen() {
     var screenOn by remember { mutableStateOf(s.keepScreenOn) }
     var log by remember { mutableStateOf(s.logToFile) }
     var hud by remember { mutableStateOf(s.showHud) }
+    var bgPause by remember { mutableStateOf(s.pauseInBackground) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         ScreenTitle("Settings")
         SectionCard("Engine") {
@@ -354,6 +355,7 @@ fun SettingsScreen() {
         SectionCard("Display and input") {
             Row(verticalAlignment = Alignment.CenterVertically) { Switch(screenOn, { screenOn = it; s.keepScreenOn = it }); Text("  Keep the screen on while a Mac runs") }
             Row(verticalAlignment = Alignment.CenterVertically) { Switch(hud, { hud = it; s.showHud = it }); Text("  Show FPS / CPU / GPU overlay") }
+            Row(verticalAlignment = Alignment.CenterVertically) { Switch(bgPause, { bgPause = it; s.pauseInBackground = it }); Text("  Pause the Mac when its screen is hidden (saves power; GPU state kept in memory)") }
         }
         SectionCard("Logs") {
             Row(verticalAlignment = Alignment.CenterVertically) { Switch(log, { log = it; s.logToFile = it }); Text("  Keep the engine log in ${s.logFile.path}") }
@@ -393,9 +395,10 @@ fun DiagnosticsScreen() {
                 KeyValue("GPU device node", if (h.optBoolean("kgsl")) "/dev/kgsl-3d0 open to apps" else "/dev/kgsl-3d0 not accessible")
             }
         }
+        AllDiagnosticsCard()
         SectionCard("Henge's instruction-level tests (native vs JIT, register by register)") {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("all", "classify", "operands", "jit_region", "jit", "mem", "mmu", "exc", "dt_fixup").forEach { t ->
+                listOf("all", "classify", "operands", "jit_region", "jit", "mem", "mmu", "exc", "lse2", "smp", "dt_fixup").forEach { t ->
                     OutlinedButton(enabled = running == null, onClick = {
                         running = t
                         scope.launch {
@@ -462,4 +465,85 @@ fun AboutScreen() {
             Text("MiTahoe contains no Apple software. macOS and the virtual Mac's boot ROM are downloaded by you from Apple's servers. Apple's licence for macOS limits where it may run; that decision is yours.", color = Muted, fontSize = 13.sp)
         }
     }
+}
+
+
+// ---- Run All Diagnostics / Export Report ----------------------------------------------------
+
+@Composable
+fun AllDiagnosticsCard() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var step by remember { mutableStateOf<String?>(null) }
+    var results by remember { mutableStateOf(listOf<com.mitahoe.vm.diag.DiagnosticsRunner.Result>()) }
+    var report by remember { mutableStateOf<File?>(null) }
+    var exported by remember { mutableStateOf<String?>(null) }
+    SectionCard("All diagnostics") {
+        Text("CPU, JIT, MMU, SMP, LSE2, Vulkan (both drivers), Metal shaders on this GPU, installer, input, audio, network and storage. " +
+            "Takes a few minutes. Then Export Report and send the file.", color = Muted, fontSize = 13.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(enabled = step == null, onClick = {
+                results = emptyList(); report = null; exported = null; step = "starting"
+                scope.launch {
+                    val runner = com.mitahoe.vm.diag.DiagnosticsRunner(context)
+                    val all = withContext(Dispatchers.IO) {
+                        runner.runAll({ s -> step = s.ifEmpty { null } }) { r -> results = results + r }
+                    }
+                    report = withContext(Dispatchers.IO) { com.mitahoe.vm.diag.DiagnosticsRunner.save(context, runner.report(all)) }
+                    step = null
+                }
+            }) { Text("Run All Diagnostics") }
+            OutlinedButton(enabled = report != null && step == null, onClick = {
+                val f = report ?: return@OutlinedButton
+                exported = exportReport(context, f)
+            }) { Text("Export Report") }
+        }
+        step?.let { Text("Running: $it", color = Muted); LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+        if (results.isNotEmpty()) {
+            val c = results.groupingBy { it.status }.eachCount()
+            Text("PASS ${c[com.mitahoe.vm.diag.DiagnosticsRunner.Status.PASS] ?: 0} · FAIL ${c[com.mitahoe.vm.diag.DiagnosticsRunner.Status.FAIL] ?: 0} · " +
+                "SKIP ${c[com.mitahoe.vm.diag.DiagnosticsRunner.Status.SKIP] ?: 0}", color = Snow)
+        }
+        results.groupBy { it.area }.forEach { (area, rs) ->
+            Text(area, color = Muted, fontSize = 13.sp)
+            rs.forEach { r ->
+                val col = when (r.status) {
+                    com.mitahoe.vm.diag.DiagnosticsRunner.Status.PASS -> Good
+                    com.mitahoe.vm.diag.DiagnosticsRunner.Status.FAIL -> Bad
+                    com.mitahoe.vm.diag.DiagnosticsRunner.Status.SKIP -> Warn
+                    else -> Muted
+                }
+                KeyValue("${r.name} (%.1f s)".format(r.seconds), "${r.status}: ${r.detail.take(400)}", col)
+            }
+        }
+        exported?.let { Text(it, color = Snow, fontSize = 13.sp) }
+    }
+}
+
+/** Copies the report to Downloads/MiTahoe (where a file manager finds it) and opens the share sheet. */
+fun exportReport(context: android.content.Context, f: File): String {
+    var where = f.path
+    try {
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, f.name)
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/json")
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/MiTahoe")
+        }
+        val uri = context.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        if (uri != null) {
+            context.contentResolver.openOutputStream(uri)?.use { out -> f.inputStream().use { it.copyTo(out) } }
+            where = "Download/MiTahoe/${f.name}"
+        }
+    } catch (_: Exception) {}
+    try {
+        val shared = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".reports", f)
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "application/json"
+            putExtra(android.content.Intent.EXTRA_STREAM, shared)
+            putExtra(android.content.Intent.EXTRA_SUBJECT, "MiTahoe diagnostics report")
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(android.content.Intent.createChooser(send, "Send the report").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: Exception) {}
+    return "Report saved: $where"
 }

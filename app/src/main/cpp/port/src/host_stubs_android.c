@@ -29,6 +29,7 @@ int hv_dns_proxy_take(const uint8_t *frame, uint32_t len, HvDnsSend send) { (voi
 void hv_dns_proxy_stats(uint64_t *a, uint64_t *h, uint64_t *t) { if (a) *a = 0; if (h) *h = 0; if (t) *t = 0; }
 
 uint64_t hv_net_tx_frames, hv_net_rx_frames;
+int mitahoe_dns_selftest(char *out, size_t cap) { return snprintf(out, cap, "{\"ok\":false,\"error\":\"this build has no network\"}"); }
 #endif
 
 int mitahoe_net_built(void) {

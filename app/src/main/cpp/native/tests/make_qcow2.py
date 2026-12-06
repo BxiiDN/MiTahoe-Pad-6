@@ -72,7 +72,7 @@ def main():
         for bits in (12, 16):
             cs = 1 << bits
             l2e = cs // 8
-            size = cs * l2e * 2 + cs * 5 + 777  # three L1 entries, the last cluster cut short
+            size = cs * l2e * 2 + cs * 5 + 1536  # three L1 entries, the last cluster cut short (whole sectors, as QEMU sizes are)
             text = bytes((i * 7 + 3) & 0xFF for i in range(cs))  # compresses
             noise = bytes(rnd.getrandbits(8) for _ in range(cs))
             clusters = {0: ("data", noise), 1: ("zlib", text), 2: ("zeros", None), 4: ("zlib", noise[::-1]),

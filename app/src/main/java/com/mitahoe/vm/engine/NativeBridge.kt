@@ -76,6 +76,12 @@ object NativeBridge {
     @JvmStatic external fun shareFolder(folder: String, socketPath: String)
 
     // GPU: driver to load, AIR disassembler, translator's temporary directory (read when the machine's GPU starts)
+    /** Diagnostics: AIR -> SPIR-V -> this GPU (triangle pixels, compute result), with driver [icd] (null: system). JSON. */
+    @JvmStatic external fun gpuSelftest(icd: String?): String
+    /** Diagnostics: a DNS query through the guest's path (Android's resolver). JSON. */
+    @JvmStatic external fun dnsSelftest(): String
+    /** Diagnostics: disk speed, sparse files and copy-on-write overlays in [dir]. JSON. */
+    @JvmStatic external fun storageSelftest(dir: String): String
     /** Before boot: whether the guest's sound device has a microphone input. */
     @JvmStatic external fun setAudioInput(on: Boolean)
     /** Diagnostics: AAudio speaker (input=false) or microphone (true) for [ms]; JSON. */

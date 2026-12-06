@@ -99,7 +99,7 @@ set(ENGINE_SRC
     ${HENGE}/host/install.c ${HENGE}/ios/Henge/Native/henge-vm.c
     ${PORT}/src/mach_compat.c ${PORT}/src/jit_region_android.c ${PORT}/src/dispatch_compat.c
     ${PORT}/src/posix_compat.c ${PORT}/src/commoncrypto_mbedtls.c ${PORT}/src/host_stubs_android.c
-    ${PORT}/src/henge_android_jit.c ${PORT}/src/hostemu.c ${PORT}/src/lse2_emu.c ${PORT}/src/perf_android.c ${PORT}/src/audio_aaudio.c ${PORT}/src/dns_frame.c ${PORT}/src/qcow2_rw.c ${PORT}/src/enter_elf.S
+    ${PORT}/src/henge_android_jit.c ${PORT}/src/hostemu.c ${PORT}/src/lse2_emu.c ${PORT}/src/perf_android.c ${PORT}/src/audio_aaudio.c ${PORT}/src/dns_frame.c ${PORT}/src/qcow2_rw.c ${PORT}/src/storage_selftest.c ${PORT}/src/enter_elf.S
     ${NATIVE}/pvg_medfa.c)
 # Virtual NAT: libslirp and GLib, built for Android by CI (tools/build-slirp-android.sh) into prebuilt/slirp.
 set(SLIRP ${CMAKE_CURRENT_SOURCE_DIR}/prebuilt/slirp)
@@ -132,11 +132,13 @@ add_dependencies(engine zip)
 # ---- Henge's instruction-level tests, run on the device (Diagnostics) ----------
 set(TESTS classify operands jit mem mmu exc jit_region dt_fixup)
 set(SELFTEST_SRC ${GEN}/harness.S ${GEN}/jit_programs.S ${GEN}/mem_programs.S ${GEN}/exc_programs.S
+                 ${CMAKE_CURRENT_SOURCE_DIR}/selftest/lse2/lse2_programs.S ${CMAKE_CURRENT_SOURCE_DIR}/selftest/lse2/test_lse2_guest.c
                  ${GEN}/classify_cases.s ${GEN}/operand_cases.s)
 foreach(t ${TESTS})
     list(APPEND SELFTEST_SRC ${HENGE}/tests/test_${t}.c)
     set_source_files_properties(${HENGE}/tests/test_${t}.c PROPERTIES COMPILE_DEFINITIONS main=mitahoe_test_${t}_main)
 endforeach()
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/selftest/lse2/test_lse2_guest.c PROPERTIES COMPILE_DEFINITIONS main=mitahoe_test_lse2_main)
 add_library(selftest OBJECT ${SELFTEST_SRC})
 target_include_directories(selftest PRIVATE ${GEN} $<TARGET_PROPERTY:engine,INTERFACE_INCLUDE_DIRECTORIES>)
 target_compile_definitions(selftest PRIVATE MITAHOE_HOSTEMU)

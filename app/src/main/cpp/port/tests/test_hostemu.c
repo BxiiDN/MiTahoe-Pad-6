@@ -32,6 +32,8 @@ int main(void) {
     for (size_t i = 0; i < sizeof yes / sizeof *yes; i++) CHECK(mitahoe_hostemu_wants(yes[i].w), "not recognised: %08x %s", yes[i].w, yes[i].text);
     for (size_t i = 0; i < sizeof no / sizeof *no; i++) CHECK(!mitahoe_hostemu_wants(no[i].w), "taken by mistake: %08x %s", no[i].w, no[i].text);
 
+    CHECK(mitahoe_hostemu_fp16_selftest() == 0, "half-precision FMA rounds once");
+
     static HvCpu cpu;
     HvCpu *c = &cpu;
     /* CFINV, AXFLAG, XAFLAG */

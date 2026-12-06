@@ -57,5 +57,13 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Installs macOS from Apple's restore image into the user's virtual machine; runs in its own process so the restore's state ends with it." />
         </service>
+            <!-- Diagnostics reports, shared with the app the user picks (mail, chat, Drive). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.reports"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/report_paths" />
+        </provider>
     </application>
 </manifest>

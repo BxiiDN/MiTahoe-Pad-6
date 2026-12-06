@@ -29,6 +29,8 @@ int mitahoe_test_mmu_main(void);
 int mitahoe_test_exc_main(void);
 int mitahoe_test_jit_region_main(void);
 int mitahoe_test_dt_fixup_main(void);
+int mitahoe_test_lse2_main(void);
+int mitahoe_test_smp_main(void);
 
 typedef struct { const char *name, *what; int (*fn)(void); } Suite;
 static const Suite suites[] = {
@@ -40,6 +42,8 @@ static const Suite suites[] = {
     {"mmu", "guest MMU and TLB", mitahoe_test_mmu_main},
     {"exc", "exceptions and system registers", mitahoe_test_exc_main},
     {"dt_fixup", "device-tree identity rewrite", mitahoe_test_dt_fixup_main},
+    {"lse2", "unaligned atomics inside 16 bytes (LSE2), as the guest sees them", mitahoe_test_lse2_main},
+    {"smp", "four guest CPUs at once: shared translation, atomics without lost updates", mitahoe_test_smp_main},
 };
 
 typedef struct { int (*fn)(void); int rc; } Run;
@@ -140,4 +144,56 @@ char *mitahoe_selftest_json(const char *which) {
     }
     append(&out, &n, &cap, "]}");
     return out;
+}
+
+/* ---- The GPU self-test (pvg-vulkan's mitahoe_selftest), in a child process per driver ----
+   A child, so each driver gets a fresh Vulkan instance and a crashing driver cannot take the app with it. */
+size_t pvg_vulkan_mitahoe_gpu_selftest(uint8_t *out, size_t cap);
+
+char *mitahoe_gpu_selftest_json(const char *icd_path) {
+    int pipefd[2];
+    if (pipe(pipefd) != 0) return strdup("{\"passed\":0,\"of\":3,\"error\":\"pipe\"}");
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(pipefd[0]);
+        if (icd_path && *icd_path) setenv("MITAHOE_VK_ICD", icd_path, 1);
+        else unsetenv("MITAHOE_VK_ICD");
+        static uint8_t buf[8192];
+        size_t n = pvg_vulkan_mitahoe_gpu_selftest(buf, sizeof buf);
+        if (n >= sizeof buf) n = sizeof buf - 1;
+        ssize_t w = write(pipefd[1], buf, n);
+        (void)w;
+        _exit(0);
+    }
+    close(pipefd[1]);
+    if (pid < 0) {
+        close(pipefd[0]);
+        return strdup("{\"passed\":0,\"of\":3,\"error\":\"fork\"}");
+    }
+    char *res = calloc(1, 8192);
+    size_t got = 0;
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    for (;;) {
+        struct pollfd p = {pipefd[0], POLLIN, 0};
+        int r = poll(&p, 1, 1000);
+        if (r > 0) {
+            ssize_t k = read(pipefd[0], res + got, 8191 - got);
+            if (k <= 0) break;
+            got += (size_t)k;
+        }
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        if (t1.tv_sec - t0.tv_sec > 120) {
+            kill(pid, SIGKILL);
+            break;
+        }
+    }
+    close(pipefd[0]);
+    int status = 0;
+    waitpid(pid, &status, 0);
+    if (!got) {
+        snprintf(res, 8192, "{\"passed\":0,\"of\":3,\"error\":\"the test process %s\"}",
+                 WIFSIGNALED(status) ? "crashed (in the driver?)" : "gave no report (timed out?)");
+    }
+    return res;
 }

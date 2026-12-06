@@ -134,6 +134,21 @@ class MacScreenActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
+    // Hidden screen: pause in memory (CPU threads stop; the GPU device and its state stay as they are), and go on
+    // when it is shown again. Only a pause this activity made is undone here.
+    private var pausedByUs = false
+    override fun onStop() {
+        super.onStop()
+        val st = VmService.status.value
+        if (AppSettings(this).pauseInBackground && st.runningVmId != null && st.state == NativeBridge.State.RUNNING) {
+            VmService.pause(); pausedByUs = true
+        }
+    }
+    override fun onStart() {
+        super.onStart()
+        if (pausedByUs) { pausedByUs = false; VmService.resume() }
+    }
+
     override fun onDestroy() {
         ui.removeCallbacks(tick)
         super.onDestroy()

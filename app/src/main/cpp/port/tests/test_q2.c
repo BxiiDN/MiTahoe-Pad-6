@@ -49,7 +49,7 @@ int main(int argc, char **argv) {
     snprintf(o1, sizeof o1, "%s/overlay1.qcow2", dir);
     snprintf(o2, sizeof o2, "%s/overlay2.qcow2", dir);
     unlink(base), unlink(o1), unlink(o2);
-    const uint64_t size = (64ull << 20) + 12345; /* not a whole number of clusters */
+    const uint64_t size = (64ull << 20) + 12288; /* not a whole number of clusters (whole sectors) */
     uint8_t *model = calloc(1, size);
     /* the base: a raw file with some data */
     int fd = open(base, O_CREAT | O_TRUNC | O_RDWR, 0644);

@@ -123,3 +123,58 @@ int hv_dns_proxy_take(const uint8_t *frame, uint32_t len, HvDnsSend send) {
     }
     return 1;
 }
+
+/* ---- Diagnostics: one query for apple.com through exactly this path, with no guest ---- */
+static pthread_mutex_t st_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t st_cv = PTHREAD_COND_INITIALIZER;
+static uint8_t st_answer[4096];
+static uint32_t st_len;
+static int st_to_guest, st_done;
+
+static void st_send(const uint8_t *frame, uint32_t len, int to_guest) {
+    pthread_mutex_lock(&st_mu);
+    st_len = len < sizeof st_answer ? len : (uint32_t)sizeof st_answer;
+    memcpy(st_answer, frame, st_len);
+    st_to_guest = to_guest, st_done = 1;
+    pthread_cond_signal(&st_cv);
+    pthread_mutex_unlock(&st_mu);
+}
+
+int mitahoe_dns_selftest(char *out, size_t cap) {
+    static const uint8_t q[] = {0xab, 0xcd, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0, 5, 'a', 'p', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 1, 0, 1};
+    uint8_t f[14 + 20 + 8 + sizeof q] = {0};
+    memcpy(f, "\x52\x55\x0a\x00\x02\x02\x02\x48\x56\x4d\x00\x01", 12);
+    f[12] = 8;
+    uint8_t *ip = f + 14;
+    ip[0] = 0x45, ip[3] = (uint8_t)(20 + 8 + sizeof q), ip[8] = 64, ip[9] = 17;
+    memcpy(ip + 12, "\x0a\x00\x02\x0f\x0a\x00\x02\x03", 8);
+    uint8_t *udp = ip + 20;
+    udp[0] = 0xc0, udp[1] = 0x01, udp[3] = 53, udp[5] = (uint8_t)(8 + sizeof q);
+    memcpy(udp + 8, q, sizeof q);
+    st_done = 0;
+    hv_dns_proxy_start();
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    if (!hv_dns_proxy_take(f, sizeof f, st_send)) {
+        hv_dns_proxy_stop();
+        return snprintf(out, cap, "{\"ok\":false,\"error\":\"the query was not taken\"}");
+    }
+    pthread_mutex_lock(&st_mu);
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += TIMEOUT_MS / 1000 + 2;
+    while (!st_done && pthread_cond_timedwait(&st_cv, &st_mu, &until) == 0) {}
+    int done = st_done, to_guest = st_to_guest;
+    uint32_t len = st_len;
+    pthread_mutex_unlock(&st_mu);
+    hv_dns_proxy_stop();
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    long ms = (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
+    if (!done) return snprintf(out, cap, "{\"ok\":false,\"error\":\"no answer in time\",\"ms\":%ld}", ms);
+    if (!to_guest) return snprintf(out, cap, "{\"ok\":false,\"error\":\"Android's resolver could not answer\",\"ms\":%ld}", ms);
+    const uint8_t *dns = st_answer + 14 + 20 + 8;
+    int rcode = len > 14 + 20 + 8 + 12 ? (dns[3] & 15) : -1;
+    int answers = len > 14 + 20 + 8 + 12 ? (dns[6] << 8 | dns[7]) : 0;
+    return snprintf(out, cap, "{\"ok\":%s,\"rcode\":%d,\"answers\":%d,\"ms\":%ld}", rcode == 0 && answers > 0 ? "true" : "false",
+                    rcode, answers, ms);
+}

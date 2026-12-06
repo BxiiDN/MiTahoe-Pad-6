@@ -1206,3 +1206,49 @@ pub unsafe extern "C" fn pvg_vulkan_mitahoe_counters(out: *mut u64, max: usize) 
         0,
     )
 }
+
+/// MiTahoe: the display modes (width, height pairs, the preferred first) and the panel's size in millimetres
+/// this device advertises to macOS. Call before the guest boots. An empty list restores upstream's modes.
+/// Returns how many modes were kept.
+///
+/// SAFETY: `wh` valid for `2 * count` u32 values when count > 0.
+#[no_mangle]
+pub unsafe extern "C" fn pvg_vulkan_mitahoe_set_modes(wh: *const u32, count: usize, width_mm: u32, height_mm: u32) -> usize {
+    unwind_safe(
+        "pvg_vulkan_mitahoe_set_modes",
+        || {
+            let pairs: Vec<(u32, u32)> = if wh.is_null() || count == 0 {
+                Vec::new()
+            } else {
+                // SAFETY: the caller gave 2 * count values.
+                let s = unsafe { std::slice::from_raw_parts(wh, count * 2) };
+                s.chunks_exact(2).map(|c| (c[0], c[1])).collect()
+            };
+            crate::mitahoe_display::set_modes(&pairs, width_mm, height_mm)
+        },
+        0,
+    )
+}
+
+/// MiTahoe: runs the on-device GPU self-test (src/mitahoe_selftest.rs) and writes its JSON report, NUL-terminated,
+/// into `out` (at most `cap` bytes). Returns the report's full length. Not while a guest uses the GPU.
+///
+/// SAFETY: `out` valid for `cap` bytes when non-null.
+#[no_mangle]
+pub unsafe extern "C" fn pvg_vulkan_mitahoe_gpu_selftest(out: *mut u8, cap: usize) -> usize {
+    unwind_safe(
+        "pvg_vulkan_mitahoe_gpu_selftest",
+        || {
+            let r = crate::mitahoe_selftest::run();
+            if !out.is_null() && cap > 0 {
+                let n = r.len().min(cap - 1);
+                // SAFETY: the caller gave `cap` bytes.
+                let dst = unsafe { std::slice::from_raw_parts_mut(out, cap) };
+                dst[..n].copy_from_slice(&r.as_bytes()[..n]);
+                dst[n] = 0;
+            }
+            r.len()
+        },
+        0,
+    )
+}

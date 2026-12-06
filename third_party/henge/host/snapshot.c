@@ -607,6 +607,16 @@ int hv_snapshot_save(const char *path, const char *ident, char *err, size_t errl
     if (!m || !b || !b->ram || ncpus < 1) return fail(err, errlen, "No machine to save.");
     if (!hv_vm_pause_clean()) return fail(err, errlen, "The machine is not paused, or has disk work in flight.");
     if (b->vusb) return fail(err, errlen, "An installer cannot be saved.");
+#ifdef __ANDROID__
+    /* MiTahoe: pvg-vulkan keeps the GPU's state (resources, pipelines, queues) and has no save format yet. A file
+       saved without it would resume to a guest driver whose device no longer knows it: refuse instead. */
+    {
+        int hv_pvg_lite_in_use(HvPvgLite *p);
+        if (b->pvg && hv_pvg_lite_in_use(b->pvg))
+            return fail(err, errlen, "The GPU is in use and its state cannot be saved to a file yet. Use Pause (the Mac "
+                                     "stays in memory, the GPU too) or shut macOS down.");
+    }
+#endif
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     char tmp[1100];

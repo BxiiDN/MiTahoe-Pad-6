@@ -25,6 +25,8 @@
 #include "mmu.h"
 #include "mitahoe_native.h"
 #include "pvg_vulkan_qemu_abi.h"
+/* MiTahoe additions to pvg-vulkan's C ABI (src/qemu/abi.rs). */
+size_t pvg_vulkan_mitahoe_set_modes(const uint32_t *wh, size_t count, uint32_t width_mm, uint32_t height_mm);
 
 #include <pthread.h>
 #include <stdatomic.h>
@@ -40,6 +42,7 @@ size_t pvg_vulkan_mitahoe_counters(uint64_t *out, size_t max);
 #define PAGE PVG_VULKAN_GUEST_PAGE_SIZE_ARM64E
 
 static uint32_t mode_w = 1280, mode_h = 800, mm_w, mm_h;
+static void advertise_modes(void);
 
 struct HvPvgLite {
     HvMachine *m;
@@ -317,7 +320,11 @@ static uint64_t gfx_read(void *opaque, uint64_t off, unsigned size) {
     return v;
 }
 
+static _Atomic int gpu_touched; /* the guest's driver has talked to the device: its state is in pvg-vulkan now */
+int hv_pvg_lite_in_use(HvPvgLite *p) { return p && atomic_load(&gpu_touched); }
+
 static void gfx_write(void *opaque, uint64_t off, uint64_t v, unsigned size) {
+    atomic_store(&gpu_touched, 1);
     struct HvPvgLite *p = opaque;
     if (off >= GFX_WINDOW) return;
     if (pvg_vulkan_qemu_gfx_write(p->handle, off, v, size) == PVG_VULKAN_QEMU_OK) deliver(p);
@@ -380,6 +387,7 @@ HvPvgLite *hv_pvg_lite_create(HvMachine *m, HvGic *gic, uint64_t gfx_pa, uint64_
         .guest_page_shift = PVG_VULKAN_GUEST_PAGE_SHIFT_ARM64E,
     };
     PVGVgpuQemuDevice dev = {0};
+    advertise_modes();
     int rc = pvg_vulkan_qemu_device_create(&info, &dev);
     if (rc != PVG_VULKAN_QEMU_OK || !dev.handle) {
         fprintf(stderr, "mitahoe: pvg-vulkan: device_create failed (%d)\n", rc);
@@ -477,6 +485,24 @@ void hv_pvg_lite_quiesce(HvPvgLite *p) {
 }
 void hv_pvg_lite_set_mode(uint32_t width, uint32_t height) { mode_w = width, mode_h = height; }
 void hv_pvg_lite_set_size_mm(uint32_t width_mm, uint32_t height_mm) { mm_w = width_mm, mm_h = height_mm; }
+
+/* The modes macOS may choose from in System Settings → Displays: the machine's own first (the one it starts in),
+   then the usual 16:10 sizes (the tablet's shape) and 1920×1080. macOS switches between them while it runs and
+   the screen follows the size of what it presents. The panel's millimetres set what macOS calls Retina. */
+static void advertise_modes(void) {
+    static const uint32_t common[][2] = {{1280, 800}, {1440, 900}, {1680, 1050}, {1920, 1200}, {2560, 1600},
+                                         {2880, 1800}, {1920, 1080}, {2560, 1440}};
+    uint32_t wh[2 * 12];
+    size_t n = 0;
+    wh[n * 2] = mode_w & ~1u, wh[n * 2 + 1] = mode_h & ~1u, n++;
+    for (size_t i = 0; i < sizeof common / sizeof common[0]; i++) {
+        if (common[i][0] == wh[0] && common[i][1] == wh[1]) continue;
+        wh[n * 2] = common[i][0], wh[n * 2 + 1] = common[i][1], n++;
+    }
+    /* Xiaomi Pad 6: an 11-inch 16:10 panel, about 237 × 148 mm. Another size if the app gave one. */
+    uint32_t kept = (uint32_t)pvg_vulkan_mitahoe_set_modes(wh, n, mm_w ? mm_w : 237, mm_h ? mm_h : 148);
+    fprintf(stderr, "mitahoe: display: %ux%u preferred, %u modes advertised\n", mode_w, mode_h, kept);
+}
 
 /* The GPU's state lives in pvg-vulkan, which has no save format: a saved machine cannot carry it.
    Saving writes an empty section and restoring refuses it, so a resume fails cleanly instead of

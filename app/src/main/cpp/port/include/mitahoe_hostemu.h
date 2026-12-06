@@ -60,4 +60,7 @@ uint32_t mitahoe_hostemu_exec(struct HvCpu *cpu, uint32_t insn, uint64_t pc);
 /* Instructions run by the helper since start, per feature (for the Performance Monitor). */
 void mitahoe_hostemu_counts(uint64_t out[MITAHOE_FEAT_COUNT]);
 
+/* Half-precision fused multiply-add rounding cases (FCMLA's arithmetic): how many came out wrong. */
+int mitahoe_hostemu_fp16_selftest(void);
+
 #endif

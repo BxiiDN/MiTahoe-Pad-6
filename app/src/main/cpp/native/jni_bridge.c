@@ -436,6 +436,40 @@ JNIEXPORT jstring JNICALL FN(audioProbe)(JNIEnv *env, jclass cls, jboolean input
     return (*env)->NewStringUTF(env, buf);
 }
 
+char *mitahoe_gpu_selftest_json(const char *icd_path);
+int mitahoe_dns_selftest(char *out, size_t cap);
+int mitahoe_storage_selftest(const char *dir, char *out, size_t cap);
+
+/* Diagnostics: one DNS query through the path the guest's queries take (Android's resolver). JSON. */
+JNIEXPORT jstring JNICALL FN(dnsSelftest)(JNIEnv *env, jclass cls) {
+    (void)cls;
+    char buf[512];
+    mitahoe_dns_selftest(buf, sizeof buf);
+    return (*env)->NewStringUTF(env, buf);
+}
+
+/* Diagnostics: speed, sparseness and copy-on-write disks in `dir`. JSON. */
+JNIEXPORT jstring JNICALL FN(storageSelftest)(JNIEnv *env, jclass cls, jstring dir) {
+    (void)cls;
+    const char *d = (*env)->GetStringUTFChars(env, dir, NULL);
+    char buf[1024];
+    mitahoe_storage_selftest(d, buf, sizeof buf);
+    (*env)->ReleaseStringUTFChars(env, dir, d);
+    return (*env)->NewStringUTF(env, buf);
+}
+
+/* Diagnostics: Metal shaders (hand-written AIR) -> SPIR-V -> this device's GPU, pixels and results checked, in a
+   child process with the given Vulkan driver (null: the system's). JSON. Not while a Mac is running. */
+JNIEXPORT jstring JNICALL FN(gpuSelftest)(JNIEnv *env, jclass cls, jstring icd) {
+    (void)cls;
+    const char *p = icd ? (*env)->GetStringUTFChars(env, icd, NULL) : NULL;
+    char *r = mitahoe_gpu_selftest_json(p);
+    if (p) (*env)->ReleaseStringUTFChars(env, icd, p);
+    jstring s = (*env)->NewStringUTF(env, r);
+    free(r);
+    return s;
+}
+
 /* 0 powersave, 1 balanced, 2 performance: where the guest's CPU threads run and at what priority. */
 JNIEXPORT void JNICALL FN(setPerfMode)(JNIEnv *env, jclass cls, jint mode) { (void)env; (void)cls; mitahoe_perf_set_mode(mode); }
 

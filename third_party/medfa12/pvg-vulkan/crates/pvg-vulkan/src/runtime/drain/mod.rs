@@ -2811,8 +2811,9 @@ fn fill_display_descriptor_profile<H: HostMemory + HostOps>(
         psz,
     );
     shared_w16(host, gpa, DISPLAY_DESC_INDEX, index as u16, psz);
-    shared_w16(host, gpa, DISPLAY_DESC_WIDTH_MM, DISPLAY_WIDTH_MM, psz);
-    shared_w16(host, gpa, DISPLAY_DESC_HEIGHT_MM, DISPLAY_HEIGHT_MM, psz);
+    let (width_mm, height_mm) = crate::mitahoe_display::size_mm();
+    shared_w16(host, gpa, DISPLAY_DESC_WIDTH_MM, width_mm, psz);
+    shared_w16(host, gpa, DISPLAY_DESC_HEIGHT_MM, height_mm, psz);
     shared_w32(host, gpa, DISPLAY_DESC_FEATURES, 0, psz);
 
     if compat {
@@ -2846,22 +2847,19 @@ fn fill_display_descriptor_profile<H: HostMemory + HostOps>(
         psz,
     );
 
-    const MODES: &[(u16, u16)] = &[
-        (DISPLAY_MODE_EFI_W, DISPLAY_MODE_EFI_H),
-        (DISPLAY_MODE1_W, DISPLAY_MODE1_H),
-        (DISPLAY_MODE2_W, DISPLAY_MODE2_H),
-        (DISPLAY_MODE3_W, DISPLAY_MODE3_H),
-    ];
+    // MiTahoe: the host's modes (mitahoe_display), upstream's when it set none.
+    let modes_vec = crate::mitahoe_display::modes();
+    let modes_list: &[(u16, u16)] = &modes_vec;
     shared_w16(
         host,
         gpa,
         DISPLAY_DESC_TIMING_COUNT,
-        MODES.len() as u16,
+        modes_list.len() as u16,
         psz,
     );
 
     let mut encoded = [0u8; DISPLAY_DESC_TIMING_STRIDE as usize];
-    for (i, &(width, height)) in MODES.iter().enumerate() {
+    for (i, &(width, height)) in modes_list.iter().enumerate() {
         let Some(off) = display_timing_entry_offset(i as u32, page_size) else {
             return;
         };

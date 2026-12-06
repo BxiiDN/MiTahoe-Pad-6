@@ -18,6 +18,10 @@ class AppSettings(private val context: Context) {
     var logToFile: Boolean
         get() = prefs.getBoolean("logToFile", true)
         set(v) = prefs.edit().putBoolean("logToFile", v).apply()
+    /** Pause the Mac while its screen is not shown (in memory: CPU, GPU and all, resumed when it is shown again). */
+    var pauseInBackground: Boolean
+        get() = prefs.getBoolean("pauseInBackground", true)
+        set(v) = prefs.edit().putBoolean("pauseInBackground", v).apply()
     var showHud: Boolean
         get() = prefs.getBoolean("showHud", true)
         set(v) = prefs.edit().putBoolean("showHud", v).apply()

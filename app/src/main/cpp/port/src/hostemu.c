@@ -33,12 +33,81 @@
 #define HW2_FLAGM2 (1ul << 7)
 #define HW2_FRINT (1ul << 8)
 
+/* FEAT_FP16 on the host (Cortex-A55/A77 have it): half-precision arithmetic in hardware, under the guest's FPCR
+   (live during a helper), so FZ16, the rounding mode, default NaN and the FPSR flags are exactly the guest's. */
+#define HW_ASIMDHP_FPHP ((1ul << 9) | (1ul << 10)) /* HWCAP_FPHP | HWCAP_ASIMDHP */
+static int host_fp16;
 static uint32_t missing = ~0u; /* until init: assume nothing, so nothing faults */
 static int inited;
 static uint64_t counts[MITAHOE_FEAT_COUNT];
 
 static const char *const names[MITAHOE_FEAT_COUNT] = {"FlagM", "FlagM2", "JSCVT", "FCMA", "LRCPC2",
                                                        "FRINTTS", "SB", "SHA3", "SHA512", "FHM"};
+
+#include <fenv.h>
+
+/* a + b in half precision, rounded once. */
+static _Float16 h_add(_Float16 a, _Float16 b) {
+#if defined(__aarch64__)
+    if (host_fp16) {
+        _Float16 r;
+        __asm__(".arch_extension fp16\n\tfadd %h0, %h1, %h2" : "=w"(r) : "w"(a), "w"(b));
+        return r;
+    }
+#endif
+    return (_Float16)((float)a + (float)b); /* float's 24 bits make this one rounding too (all but FZ16) */
+}
+
+/* a * b + c fused, in half precision, rounded once. Without FP16 hardware: the product is exact in double, the
+   sum is taken rounding to odd (toward zero, then the last bit set if anything was lost), and one conversion to
+   half rounds that correctly; float FMA then a conversion would round twice. */
+static _Float16 h_fma(_Float16 a, _Float16 b, _Float16 c) {
+#if defined(__aarch64__)
+    if (host_fp16) {
+        _Float16 r;
+        __asm__(".arch_extension fp16\n\tfmadd %h0, %h1, %h2, %h3" : "=w"(r) : "w"(a), "w"(b), "w"(c));
+        return r;
+    }
+#endif
+    fenv_t env;
+    fegetenv(&env); /* the guest's rounding mode and its accumulated flags */
+    fesetround(FE_TOWARDZERO);
+    feclearexcept(FE_INEXACT);
+    double s = (double)a * (double)b + (double)c;
+    int lost = fetestexcept(FE_INEXACT) != 0;
+    fesetenv(&env);
+    if (lost && s == s && s - s == 0) { /* finite */
+        uint64_t bits;
+        memcpy(&bits, &s, 8);
+        bits |= 1;
+        memcpy(&s, &bits, 8);
+    }
+    return (_Float16)s;
+}
+
+int mitahoe_hostemu_fp16_selftest(void) {
+    mitahoe_hostemu_init();
+    /* a*b + c whose exact value lies just under the tie between two halves: float FMA rounds it onto the tie and
+       the conversion to half then rounds to even, one ulp off. Each must come out as `want`. */
+    static const struct { uint16_t a, b, c, want; } cases[] = {
+        {0x1001, 0x3bfe, 0x3c01, 0x3c01}, /* 2^-11(1+2^-10) * (1-2^-10) + (1+2^-10) = 1 + 3*2^-11 - 2^-31 */
+        {0x1001, 0x3bfe, 0xbc01, 0xbc01}, /* 2^-11 - 2^-31 - (1+2^-10) = -(1 + 2^-11 + 2^-31): past the tie */
+        {0x3c00, 0x3c00, 0x3c00, 0x4000}, /* 1*1+1 = 2, exact */
+    };
+    int bad = 0;
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        _Float16 a, b, c, r;
+        memcpy(&a, &cases[i].a, 2), memcpy(&b, &cases[i].b, 2), memcpy(&c, &cases[i].c, 2);
+        r = h_fma(a, b, c);
+        uint16_t got;
+        memcpy(&got, &r, 2);
+        if (got != cases[i].want) {
+            fprintf(stderr, "fp16 fma case %u: got %#06x, want %#06x\n", i, got, cases[i].want);
+            bad++;
+        }
+    }
+    return bad;
+}
 
 void mitahoe_hostemu_init(void) {
     if (__atomic_load_n(&inited, __ATOMIC_ACQUIRE)) return;
@@ -58,6 +127,7 @@ void mitahoe_hostemu_init(void) {
     if (!(h1 & HW_SHA3)) m |= MITAHOE_FEAT_SHA3;
     if (!(h1 & HW_SHA512)) m |= MITAHOE_FEAT_SHA512;
     if (!(h1 & HW_ASIMDFHM)) m |= MITAHOE_FEAT_FHM;
+    host_fp16 = (h1 & HW_ASIMDHP_FPHP) == HW_ASIMDHP_FPHP;
     const char *force = getenv("MITAHOE_HOSTEMU");
     if (force && !strcmp(force, "all")) m = (1u << MITAHOE_FEAT_COUNT) - 1;
     missing = m;
@@ -320,8 +390,8 @@ uint32_t mitahoe_hostemu_exec(struct HvCpu *c, uint32_t i, uint64_t pc) {
             for (int e = 0; e < (q ? 8 : 4); e += 2) {
                 _Float16 e1 = rot270 ? m.fh[e + 1] : (_Float16)-m.fh[e + 1];
                 _Float16 e3 = rot270 ? (_Float16)-m.fh[e] : m.fh[e];
-                d.fh[e] = (_Float16)(n.fh[e] + e1);
-                d.fh[e + 1] = (_Float16)(n.fh[e + 1] + e3);
+                d.fh[e] = h_add(n.fh[e], e1);
+                d.fh[e + 1] = h_add(n.fh[e + 1], e3);
             }
         } else if (size == 2) {
             for (int e = 0; e < (q ? 4 : 2); e += 2) {
@@ -374,8 +444,8 @@ uint32_t mitahoe_hostemu_exec(struct HvCpu *c, uint32_t i, uint64_t pc) {
             default: e1 = mi; e2 = ni; e3 = -mr; e4 = ni; break;
             }
             if (size == 1) {
-                d.fh[e] = (_Float16)fmaf((float)e2, (float)e1, (float)dr);
-                d.fh[e + 1] = (_Float16)fmaf((float)e4, (float)e3, (float)di);
+                d.fh[e] = h_fma((_Float16)e2, (_Float16)e1, (_Float16)dr);
+                d.fh[e + 1] = h_fma((_Float16)e4, (_Float16)e3, (_Float16)di);
             } else if (size == 2) {
                 d.fs[e] = fmaf((float)e2, (float)e1, (float)dr);
                 d.fs[e + 1] = fmaf((float)e4, (float)e3, (float)di);
