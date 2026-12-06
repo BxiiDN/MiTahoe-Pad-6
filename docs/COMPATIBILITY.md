@@ -1,6 +1,6 @@
 # Laporan kompatibilitas
 
-Terakhir diperbarui: 2026-12-06 · versi 0.1.0-alpha
+Terakhir diperbarui: 2026-12-07 · versi 0.2.0-alpha
 
 **Belum ada pengujian di Xiaomi Pad 6 asli.** APK dibangun oleh GitHub Actions (NDK 27.2, AGP 8.7); pengembangan tanpa perangkat.
 Tabel ini hanya mencatat apa yang terbukti dan bagaimana.
@@ -9,16 +9,21 @@ Tabel ini hanya mencatat apa yang terbukti dan bagaimana.
 |---|---|---|
 | Build APK ARM64 | **Lulus** | GitHub Actions run 47667021972: 404 langkah native ter-link dengan `--no-undefined`, Kotlin tanpa error, `libmitahoe.so` 2,38 MB di APK |
 | Kompilasi native ke aarch64-linux-android | **Lulus** (kompilasi silang, clang, header bionic) | Seluruh engine, port, native, stack restore, test: 0 error, 0 warning engine; link `.so` tanpa simbol hilang selain libc/libandroid/liblog/libz/libzip |
+| LSE2 (atomik tak sejajar dalam 16 byte) | **Lulus di host** | `port/tests/test_lse2.c`: 292 cek di semua offset, 4 thread × 100 000 LDADDAL tanpa kehilangan |
+| Impor QCOW2 | **Lulus di host** | `native/tests/test_qcow2.c`: v2/v3, cluster 4 KB/64 KB, terkompresi, nol; hasil identik byte-per-byte, lubang tetap lubang |
 | Emulasi instruksi Apple (host x86, juga di CI) | **Lulus** | `port/tests/test_hostemu.c`: 36 encoding LLVM dikenali, 21 tetangga tidak salah tangkap, uji nilai FJCVTZS/FCMLA/FCADD/SHA3/FRINT/FMLAL/flag |
 | Native engine initialization | Belum diuji | — |
 | CPU dan SMP, RAM dan MMU | Belum diuji | Suite Henge siap di Diagnostics (fork, native vs JIT) |
 | Virtual storage | Belum diuji | — |
 | GPU Vulkan host | Belum diuji | Probe + benchmark transfer bertimestamp tersedia |
-| Virtual GPU guest | **Tidak berfungsi** | Terjemahan Metal→Vulkan belum diimplementasikan |
+| Terjemahan Metal (AIR→SPIR-V) | **Lulus di CI** | metal2vulkan 1115 uji; 5 entry point AIR buatan tangan → SPIR-V valid (`spirv-val`, Vulkan 1.2) |
+| Eksekusi perintah Metal di Vulkan (perangkat lunak, lavapipe) | **Lulus di CI** | pvg-vulkan 1902 uji unit; uji engine 10/10 draw (segitiga, batch, scissor, quad bertekstur dari RAM guest, readback piksel) dan 16/16 compute (hasil diketahui), 0 dilewati karena tidak ada Vulkan |
+| Virtual GPU guest di Adreno 650 | **Belum diuji** | Butuh perangkat; bukti = `metal_translated` dan `gpu_frames` > 0 di Diagnostics |
+| Mesa Turnip untuk Android | **Terbangun** | `libvulkan_freedreno.so` dari mesa-25.1.9, hanya bergantung libc/libm/libdl/liblog/libz; belum dijalankan di Adreno |
 | Boot firmware / kernel macOS | Belum diuji | — |
 | Instalasi macOS Tahoe | Belum diuji | — |
-| Setup Assistant, Desktop, Finder, Safari | **Tidak mungkin saat ini** | Butuh GPU guest |
-| Metal hardware acceleration | **Tidak** | — |
+| Setup Assistant, Desktop, Finder, Safari | Belum diuji | Butuh boot macOS di perangkat |
+| Metal hardware acceleration | **Belum terbukti** | Jalur ada dan teruji di lavapipe; belum di GPU tablet |
 | Audio, jaringan | **Belum di-port** | Link NIC dimatikan; tidak ada pemutar AAudio |
 | Touchscreen, keyboard, mouse | Belum diuji | Diimplementasikan |
 | Suspend/resume, stabilitas 60 menit, persistensi | Belum diuji | — |
