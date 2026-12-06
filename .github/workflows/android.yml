@@ -286,7 +286,7 @@ jobs:
           SO=check/lib/arm64-v8a/libmitahoe.so
           $RE -d $SO | grep NEEDED
           ! $RE -d $SO | grep NEEDED | grep -vE "\[(libandroid|liblog|libz|libdl|libm|libc)\.so\]"
-          for f in $(grep -oE "external fun [a-zA-Z]+" app/src/main/java/com/mitahoe/vm/engine/NativeBridge.kt | cut -d' ' -f3); do
+          for f in $(grep -oE "external fun [a-zA-Z0-9]+" app/src/main/java/com/mitahoe/vm/engine/NativeBridge.kt | cut -d' ' -f3); do
             $NM -D --defined-only $SO | grep -q " Java_com_mitahoe_vm_engine_NativeBridge_${f}$" || { echo "missing JNI: $f"; exit 1; }
           done
           echo "JNI functions: $($NM -D --defined-only $SO | grep -c Java_com_mitahoe)"
