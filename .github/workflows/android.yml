@@ -1,0 +1,80 @@
+name: Build MiTahoe
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  host-tests:
+    name: Host tests (instruction emulation)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install clang and LLVM tools
+        run: sudo apt-get update && sudo apt-get install -y clang llvm
+      - name: test_hostemu (decoder vs LLVM encodings, known-answer semantics)
+        working-directory: app/src/main/cpp/port/tests
+        run: |
+          H=$GITHUB_WORKSPACE/third_party/henge
+          clang -std=gnu11 -O1 -Wall -Wno-unused-function -I../include -I$H/core -I$H/host -I$H/devices -I../compat \
+            -include ../compat/mitahoe_compat.h test_hostemu.c -lm -o test_hostemu
+          ./test_hostemu
+      - name: Generated ELF test programs are up to date
+        run: |
+          python3 tools/gen_elf_tests.py
+          git diff --exit-code app/src/main/cpp/selftest/gen
+
+  apk:
+    name: APK (arm64-v8a)
+    runs-on: ubuntu-24.04
+    needs: host-tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: NDK and CMake
+        run: sdkmanager "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Release keystore (if the repository has one)
+        env:
+          KEYSTORE_B64: ${{ secrets.MITAHOE_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "MITAHOE_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          fi
+      - name: Build
+        env:
+          MITAHOE_KEYSTORE_PASSWORD: ${{ secrets.MITAHOE_KEYSTORE_PASSWORD }}
+          MITAHOE_KEY_ALIAS: ${{ secrets.MITAHOE_KEY_ALIAS }}
+          MITAHOE_KEY_PASSWORD: ${{ secrets.MITAHOE_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon assembleRelease
+      - name: Name the APK
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/release/app-release.apk out/MiTahoe-arm64-v8a.apk
+          sha256sum out/MiTahoe-arm64-v8a.apk | tee out/MiTahoe-arm64-v8a.apk.sha256
+          unzip -l out/MiTahoe-arm64-v8a.apk | grep -E "lib/arm64-v8a/libmitahoe.so"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MiTahoe-arm64-v8a
+          path: out/*
+      - name: GitHub Release (tags only, marked pre-release)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          prerelease: true
+          name: MiTahoe ${{ github.ref_name }} (alpha)
+          body_path: docs/RELEASE_NOTES.md
+          files: |
+            out/MiTahoe-arm64-v8a.apk
+            out/MiTahoe-arm64-v8a.apk.sha256
