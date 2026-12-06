@@ -54,6 +54,12 @@ jobs:
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "MITAHOE_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          else
+            # No release key in the repository's secrets: sign with a debug key made here (the APK installs;
+            # updates between CI builds then need an uninstall). See docs/BUILDING.md.
+            mkdir -p ~/.config/.android
+            keytool -genkeypair -keystore ~/.config/.android/debug.keystore -storepass android -keypass android \
+              -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000 -noprompt
           fi
       - name: Build
         env:

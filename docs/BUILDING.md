@@ -4,7 +4,7 @@
 Push ke `main` → workflow `Build MiTahoe` menjalankan uji host (`test_hostemu`), lalu `./gradlew assembleRelease` dengan NDK
 27.2.12479018 dan CMake 3.22.1, menghasilkan artefak `MiTahoe-arm64-v8a.apk` + `.sha256`. Tag `v*` membuat GitHub Release
 **pre-release**. APK ditandatangani dengan kunci dari secrets (`MITAHOE_KEYSTORE_B64`, `MITAHOE_KEYSTORE_PASSWORD`,
-`MITAHOE_KEY_ALIAS`, `MITAHOE_KEY_PASSWORD`) bila ada; jika tidak, dengan kunci debug.
+`MITAHOE_KEY_ALIAS`, `MITAHOE_KEY_PASSWORD`) bila ada; jika tidak, dengan kunci debug yang dibuat baru di setiap build CI (APK tetap bisa dipasang, tetapi memperbarui antar-build perlu uninstall dulu — set secret di atas untuk tanda tangan tetap).
 
 ## Lokal
 ```
