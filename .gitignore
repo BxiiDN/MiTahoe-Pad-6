@@ -10,3 +10,4 @@ out/
 app/src/main/jniLibs/
 cargo-target/
 gpu-bin/
+gpu-spv/
