@@ -52,7 +52,7 @@ MAIN
 $CC -c "$B/main.c" -o "$B/main.o"
 # Engine code the suites never reach (devices, the VM host) is not built here: the symbols it would define get
 # placeholders (writable data, so a stray call faults at once instead of running something else).
-if ! $CC "${objs[@]}" "$B/br1.o" "$B/br2.o" "$B/main.o" -o "$OUT" -lpthread -lm -lz -ldl -Wl,--error-limit=0 2> "$B/link.err"; then
+if ! $CC "${objs[@]}" "$B/br1.o" "$B/br2.o" "$B/main.o" -o "$OUT" -lpthread -lm -lz -ldl 2> "$B/link.err"; then
   python3 - "$B/link.err" > "$B/missing.txt" <<'PY'
 import re, sys
 text = open(sys.argv[1], errors="replace").read()
