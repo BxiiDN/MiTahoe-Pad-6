@@ -7,7 +7,7 @@ Tabel ini hanya mencatat apa yang terbukti dan bagaimana.
 
 | Tahap uji (permintaan §11) | Hasil | Bukti |
 |---|---|---|
-| Build APK ARM64 | **Lulus** | GitHub Actions run 47667021972: 404 langkah native ter-link dengan `--no-undefined`, Kotlin tanpa error, `libmitahoe.so` 2,38 MB di APK |
+| Build APK ARM64 | **Lulus** | GitHub Actions run 47704874352 (commit 11f0743): `libmitahoe.so` 13 MB (engine + pvg-vulkan/metal2vulkan Rust) ter-link `--no-undefined`, hanya bergantung libc/libm/libdl/libz/liblog/libandroid; `libvulkan_freedreno.so` 10 MB, `libllvmdis.so` 3,4 MB; tanda tangan v2 terverifikasi `apksigner`; SHA-256 `28f1557d…6b743` |
 | Kompilasi native ke aarch64-linux-android | **Lulus** (kompilasi silang, clang, header bionic) | Seluruh engine, port, native, stack restore, test: 0 error, 0 warning engine; link `.so` tanpa simbol hilang selain libc/libandroid/liblog/libz/libzip |
 | LSE2 (atomik tak sejajar dalam 16 byte) | **Lulus di host** | `port/tests/test_lse2.c`: 292 cek di semua offset, 4 thread × 100 000 LDADDAL tanpa kehilangan |
 | Impor QCOW2 | **Lulus di host** | `native/tests/test_qcow2.c`: v2/v3, cluster 4 KB/64 KB, terkompresi, nol; hasil identik byte-per-byte, lubang tetap lubang |
