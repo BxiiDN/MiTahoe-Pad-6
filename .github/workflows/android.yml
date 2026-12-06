@@ -74,7 +74,7 @@ jobs:
       - name: Vulkan (lavapipe), SPIR-V tools, llvm-dis
         run: |
           sudo apt-get update
-          sudo apt-get install -y mesa-vulkan-drivers vulkan-tools spirv-tools llvm-19
+          sudo apt-get install -y mesa-vulkan-drivers vulkan-tools spirv-tools glslc llvm-19
           echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -82,15 +82,17 @@ jobs:
           workspaces: |
             third_party/medfa12/metal2vulkan
             third_party/medfa12/pvg-vulkan
-      - name: vulkaninfo
-        run: vulkaninfo --summary | head -40
+      - name: vulkaninfo (lavapipe must be there, or the engine tests below only skip)
+        run: |
+          ls /usr/share/vulkan/icd.d/
+          ICD=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
+          echo "VK_ICD_FILENAMES=$ICD" >> "$GITHUB_ENV"
+          VK_ICD_FILENAMES=$ICD vulkaninfo --summary | grep -A12 "^Devices"
       - name: metal2vulkan tests (AIR/LLVM IR -> SPIR-V, validated with spirv-val)
         working-directory: third_party/medfa12/metal2vulkan
         run: cargo test --release --lib --bins 2>&1 | tee ../../../metal2vulkan-tests.txt; test ${PIPESTATUS[0]} -eq 0
       - name: pvg-vulkan tests (protocol, render, compute, blit, pixels on Vulkan)
         working-directory: third_party/medfa12/pvg-vulkan
-        env:
-          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
         # One thread: several tests capture a process-wide log sink or time spans. Skipped, see docs/GPU.md:
         # the cursor test reads QEMU's ui/cursor.c (not vendored); two table-agreement tests are stale upstream
         # (the compute rail now accepts the sRGB formats they list as refused; format 0x3f is stored as BGRA8
@@ -133,7 +135,11 @@ jobs:
           cargo test --release -p pvg-vulkan --no-default-features --features backend-vulkan \
             --no-fail-fast --test vk_engine_compute --test vk_engine_batch -- --test-threads=1 --nocapture 2>&1 | tee ../../../pvg-vulkan-engine-tests.txt
           test ${PIPESTATUS[0]} -eq 0
-          echo "Skipped for want of Vulkan: $(grep -ci 'skip' ../../../pvg-vulkan-engine-tests.txt || true) lines mention skip"
+          # A test that could not reach Vulkan returns early and is reported "ok": that is not a pass.
+          if grep -E "no GPU|Unable_to_find|vk_init_create_instance|skipping: vk_engine_init" ../../../pvg-vulkan-engine-tests.txt; then
+            echo "::error::the engine tests did not reach a Vulkan device"; exit 1
+          fi
+          echo "Tests that returned early for another reason:"; grep -E "SKIP|skip:" ../../../pvg-vulkan-engine-tests.txt || true
       - name: Summary
         if: always()
         run: grep -HE "^test result:" *-tests.txt || true
