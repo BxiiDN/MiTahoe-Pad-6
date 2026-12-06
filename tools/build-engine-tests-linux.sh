@@ -11,7 +11,7 @@ S=$R/app/src/main/cpp
 H=$R/third_party/henge
 B=$(mktemp -d)
 CC=${CC:-clang}
-INC="-I$S/port/compat -I$S/port/include -I$H/core -I$H/host -I$H/devices -I$S/native -I$S/selftest/gen -I$R/third_party/blocksruntime"
+INC="-I$S/port/compat -I$S/port/include -I$H/core -I$H/host -I$H/devices -I$H/ios/Henge/Native -I$S/native -I$S/selftest/gen -I$R/third_party/blocksruntime"
 CFLAGS="-std=gnu11 -O2 -g -fblocks -w -DMITAHOE_HOSTEMU -include $S/port/compat/mitahoe_compat.h $INC"
 objs=()
 cc1() { # file [extra flags...]

@@ -16,6 +16,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -130,16 +131,26 @@ fun StorageScreen() {
         }
         vms.forEach { vm ->
             var grow by remember(vm.id) { mutableIntStateOf(vm.diskGb) }
+            var exact by remember(vm.id) { mutableStateOf("") }
+            var second by remember(vm.id) { mutableStateOf("64") }
             SectionCard(vm.name) {
-                KeyValue("Disk (virtual size)", "${vm.diskGb} GB, raw, sparse")
+                val chain = repo.chain(vm)
+                KeyValue("Disk (virtual size)", "${vm.diskGb} GB, ${if (chain.first().endsWith(".qcow2")) "QCOW2" else "raw, sparse"}" +
+                    if (chain.size > 1) " + ${chain.size - 1} copy-on-write layer(s) (snapshots)" else "")
                 KeyValue("Space used on device", bytesText(repo.allocatedBytes(vm)))
                 if (vm.secondDiskGb > 0) KeyValue("Second disk", "${vm.secondDiskGb} GB")
                 KeyValue("Folder", repo.folder(vm).path)
                 Text("Grow disk to $grow GB (macOS then extends its APFS container in Disk Utility)", color = Muted, fontSize = 13.sp)
                 Slider(value = grow.toFloat(), onValueChange = { grow = it.toInt() }, valueRange = vm.diskGb.toFloat()..maxOf(vm.diskGb + 1f, 512f))
+                OutlinedTextField(exact, { v -> exact = v.filter(Char::isDigit).take(4); exact.toIntOrNull()?.let { grow = it.coerceIn(vm.diskGb, 2048) } },
+                    label = { Text("Exact size in GB (up to 2048)") }, singleLine = true)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(enabled = grow > vm.diskGb, onClick = { message = repo.resizeDisk(vm, grow) ?: "Disk is now $grow GB"; vms = repo.all() }) { Text("Resize") }
-                    if (vm.secondDiskGb == 0) OutlinedButton(onClick = { message = repo.addSecondDisk(vm, 64) ?: "Added a 64 GB second disk"; vms = repo.all() }) { Text("Add second disk (64 GB)") }
+                    if (vm.secondDiskGb == 0) {
+                        OutlinedTextField(second, { v -> second = v.filter(Char::isDigit).take(4) }, label = { Text("Second disk GB") }, singleLine = true, modifier = Modifier.width(140.dp))
+                        val gb = (second.toIntOrNull() ?: 0).coerceIn(1, 2048)
+                        OutlinedButton(onClick = { message = repo.addSecondDisk(vm, gb) ?: "Added a $gb GB second disk"; vms = repo.all() }) { Text("Add second disk ($gb GB)") }
+                    }
                     OutlinedButton(onClick = {
                         Thread {
                             val dest = repo.backup(vm, context.getExternalFilesDir(null) ?: context.filesDir) { d, t -> if (t > 0) progress = d.toFloat() / t }

@@ -162,6 +162,7 @@ fun VmListScreen(onCreate: () -> Unit, onDownload: () -> Unit) {
         )
     }
     installFor?.let { vm ->
+        var autoMsg by remember(vm.id) { mutableStateOf<String?>(null) }
         val images = settings.ipswDir.listFiles()?.filter { it.name.endsWith(".ipsw") } ?: emptyList()
         AlertDialog(
             onDismissRequest = { installFor = null },
@@ -178,6 +179,29 @@ fun VmListScreen(onCreate: () -> Unit, onDownload: () -> Unit) {
                             installFor = null
                         }) { Text("${f.name}  (${bytesText(f.length())})") }
                     }
+                    // Automatic: the newest macOS Tahoe Apple publishes for virtual Macs, downloaded (or reused) and installed.
+                    Button(enabled = autoMsg == null, onClick = {
+                        autoMsg = "Asking Apple for the newest macOS Tahoe…"
+                        Thread {
+                            val all = try { com.mitahoe.vm.data.Catalog.fetchApple() } catch (_: Exception) { emptyList() } + com.mitahoe.vm.data.Catalog.builtin
+                            fun ver(v: String) = v.split('.').map { it.toIntOrNull() ?: 0 }.let { it + List(4 - minOf(it.size, 4)) { 0 } }
+                            val newest = all.filter { it.version.startsWith("26") }.ifEmpty { all }
+                                .maxWithOrNull { x, y -> ver(x.version).zip(ver(y.version)).map { (p, q) -> p.compareTo(q) }.firstOrNull { it != 0 } ?: 0 }
+                            if (newest == null) { autoMsg = "Apple's catalog could not be read; try Download macOS"; return@Thread }
+                            val withVersion = vm.copy(macosVersion = newest.version)
+                            repo.save(withVersion)
+                            val file = VmService.ipswFile(settings, newest)
+                            if (file.isFile) {
+                                autoMsg = "Installing ${newest.version} (${newest.build})"
+                                VmService.install(context, withVersion, file)
+                            } else {
+                                autoMsg = "Downloading ${newest.version} (${newest.build}); the install starts by itself when it is verified"
+                                VmService.startDownload(context, newest) { f -> VmService.install(context, withVersion, f) }
+                            }
+                        }.start()
+                    }) { Text("Download the newest macOS Tahoe and install") }
+                    autoMsg?.let { Text(it, color = Snow, fontSize = 13.sp) }
+                    Text("Manual: tap a restore image listed above (downloaded or imported).", color = Muted, fontSize = 13.sp)
                     Text("The machine's boot ROM is fetched from Apple's servers the first time (under 1 MB).", color = Muted, fontSize = 12.sp)
                 }
             },
