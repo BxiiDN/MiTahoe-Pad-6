@@ -75,7 +75,12 @@ jobs:
         working-directory: third_party/medfa12/pvg-vulkan
         env:
           VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
-        run: cargo test --release -p pvg-vulkan --no-default-features --features backend-vulkan 2>&1 | tee ../../../pvg-vulkan-tests.txt; test ${PIPESTATUS[0]} -eq 0
+        # One thread: several tests capture a process-wide log sink or time spans. The cursor test reads QEMU's
+        # ui/cursor.c, which is not vendored here.
+        run: |
+          cargo test --release -p pvg-vulkan --no-default-features --features backend-vulkan -- --test-threads=1 \
+            --skip the_cursor_bound_matches_the_sprite_size_qemu_will_allocate 2>&1 | tee ../../../pvg-vulkan-tests.txt
+          test ${PIPESTATUS[0]} -eq 0
       - name: Summary
         if: always()
         run: grep -hE "^test result:" metal2vulkan-tests.txt pvg-vulkan-tests.txt || true
