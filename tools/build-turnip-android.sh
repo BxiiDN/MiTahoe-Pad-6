@@ -26,7 +26,13 @@ cat > stub-include/cutils/trace.h <<'STUB'
 #include <stdbool.h>
 #define ATRACE_TAG_GRAPHICS (1 << 1)
 #define ATRACE_TAG_ALWAYS 1
+static inline void atrace_init(void) {}
+static inline void atrace_setup(void) {}
+static inline uint64_t atrace_get_enabled_tags(void) { return 0; }
+static inline void atrace_set_tracing_enabled(bool enabled) { (void)enabled; }
 static inline bool atrace_is_tag_enabled(uint64_t tag) { (void)tag; return false; }
+static inline void atrace_begin_body(const char *name) { (void)name; }
+static inline void atrace_end_body(void) {}
 static inline void atrace_begin(uint64_t tag, const char *name) { (void)tag; (void)name; }
 static inline void atrace_end(uint64_t tag) { (void)tag; }
 static inline void atrace_async_begin(uint64_t tag, const char *name, int32_t cookie) { (void)tag; (void)name; (void)cookie; }
