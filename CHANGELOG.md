@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha — 2026-12-06 (belum dirilis)
+## 0.1.0-alpha — 2026-12-06 (pre-release eksperimental)
 ### Ditambahkan
 - Port engine Henge (JIT ARM64→ARM64, MMU, perangkat vmapple, snapshot, shared folder, installer) ke Android NDK.
 - Lapisan kompatibilitas Mach/Darwin → bionic; region JIT W^X memfd; skala timer 19,2→24 MHz; pembersihan D-cache untuk A55.
