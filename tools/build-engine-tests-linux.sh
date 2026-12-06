@@ -58,9 +58,10 @@ import re, sys
 text = open(sys.argv[1], errors="replace").read()
 names = set(re.findall(r"undefined reference to [`\u2018']([A-Za-z0-9_]+)['\u2019]", text))
 names |= set(re.findall(r"undefined symbol: ([A-Za-z0-9_]+)", text))
-print("\n".join(sorted(names)))
+if names:
+    print("\n".join(sorted(names)))
 PY
-  if [ ! -s "$B/missing.txt" ]; then tail -40 "$B/link.err"; exit 1; fi
+  if ! grep -q . "$B/missing.txt"; then echo "link failed:"; tail -60 "$B/link.err"; exit 1; fi
   echo "placeholders for $(wc -l < "$B/missing.txt") symbols the suites do not use:"; tr '\n' ' ' < "$B/missing.txt"; echo
   sed -E 's/.*/__attribute__((aligned(64))) char &[256];/' "$B/missing.txt" > "$B/placeholders.c"
   $CC -c -w "$B/placeholders.c" -o "$B/placeholders.o"

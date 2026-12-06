@@ -1,26 +1,37 @@
 # Masalah yang diketahui
 
-Terakhir diperbarui: 2026-12-07 · versi 0.2.0-alpha
+Terakhir diperbarui: 2026-12-07 · versi 0.3.0-alpha
 
-1. **Akselerasi GPU guest belum terbukti di Adreno 650.** Perintah Metal guest kini dieksekusi lewat pvg-vulkan + metal2vulkan
-   (lihat [GPU.md](GPU.md)) dan diuji di CI pada lavapipe, tetapi belum dijalankan di Pad 6. Desktop macOS belum pernah tampil.
-2. **Tidak ada KVM** di Xiaomi Pad 6 stok. Semua instruksi guest lewat JIT: jauh lebih lambat dari iPhone 17 Pro tempat Henge diuji.
-3. **Jaringan dan audio** belum di-port (libslirp butuh glib; AAudio belum ditulis). Instalasi tidak membutuhkan jaringan guest.
-4. **FCMA/FHM half-precision** dihitung lewat `float` lalu dibulatkan ke half; kasus pembulatan ganda yang sangat jarang bisa berbeda
-   1 ulp dari perangkat keras. **FPCR.FZ16** dijalankan langsung oleh FPU A77/A55 (keduanya punya FP16). **FPCR.AH** (FEAT_AFP) tidak
-   diiklankan ke guest dan tidak ada di SD870; bit itu dibuang saat ditulis.
-5. **LSE2**: akses atomik dan acquire/release tak sejajar di dalam satu blok 16 byte kini dijalankan secara atomik oleh helper memori
-   engine (compare-and-swap 64/128-bit atas blok itu) dan diiklankan lewat `ID_AA64MMFR2.AT`. Diuji di host (semua offset, 4 thread);
-   belum di perangkat. Akses yang melintasi batas 16 byte, exclusive (LDXR/STXR) dan CASP tetap fault, sama seperti di perangkat keras LSE2.
-   Jalur ini lebih lambat dari akses sejajar (lewat helper); penghitungnya ada di Diagnostics (`hostemu.LSE2`).
-6. **QCOW2**: hanya impor (konversi ke disk raw sparse). Didukung v2/v3, cluster terkompresi zlib, cluster nol. Tidak didukung:
-   enkripsi, backing file (ratakan dulu dengan `qemu-img convert`), file data eksternal, kompresi zstd, extended L2.
-   Disk berjalan tetap raw sparse.
-7. **Snapshot** = salin disk sparse + state; tidak ada copy-on-write (f2fs tidak mendukung reflink).
-8. Installer berjalan di proses terpisah (`:installer`) yang mengakhiri dirinya setelah selesai, sehingga aplikasi tidak perlu ditutup
-   manual sebelum boot. **Belum diuji di perangkat.**
-9. **APK CI ditandatangani kunci debug baru tiap build** sampai secret kunci rilis (`MITAHOE_KEYSTORE_B64`, `MITAHOE_KEYSTORE_PASSWORD`,
-   `MITAHOE_KEY_ALIAS`, `MITAHOE_KEY_PASSWORD`) diset di repositori; tanpa itu memperbarui antar-build perlu uninstall.
-10. Shared folder dan clipboard memakai mekanisme Henge (butuh agen di guest); belum diuji.
-11. **Mode performa** memindahkan thread vCPU antar-cluster (A55 / A77) berdasarkan `cpu_capacity` sysfs dan menaikkan prioritasnya
-    sebatas yang diizinkan Android untuk aplikasi. Efeknya pada FPS dan suhu belum diukur.
+Status memakai empat tingkat: **diimplementasikan** (kode ada), **terkompilasi** (masuk APK), **lulus CI** (diuji otomatis di
+GitHub Actions: x86_64, arm64 Linux, atau Vulkan perangkat lunak lavapipe), **terbukti di perangkat** (Xiaomi Pad 6).
+Belum ada satu pun fitur yang terbukti di perangkat.
+
+1. **Boot macOS belum pernah diuji di Pad 6.** Semua di bawah ini menunggu laporan Diagnostics dari tablet.
+2. **Akselerasi GPU guest belum terbukti di Adreno 650.** Jalur Metal→Vulkan lulus CI di lavapipe; self-test GPU di aplikasi
+   (Diagnostics → Metal / GPU rendering) adalah bukti pertama yang akan ada di tablet.
+3. **Tidak ada KVM** di Xiaomi Pad 6 stok: semua instruksi guest lewat JIT.
+4. **Suspend ke file tidak tersedia saat GPU aktif.** pvg-vulkan belum punya format penyimpanan state GPU (resource,
+   pipeline, antrean). Saving ditolak dengan pesan jelas; Pause (di memori) tetap tersedia dan layar yang disembunyikan
+   menjeda Mac otomatis. File suspend lama yang dibuat dengan GPU aktif tidak boleh dilanjutkan.
+5. **Resolusi dinamis**: macOS bisa berganti antar-mode yang diiklankan (1280×800 … 2880×1800, 16:10, plus 1920×1080 dan
+   2560×1440) saat berjalan, dan layar mengikuti. Perubahan yang dimulai dari Android (memutar layar, jendela) belum
+   dikirim ke guest; gambar diskalakan.
+6. **Mikrofon**: buffer tangkapan dilepas dengan laju stream menurut jam; isinya dari AAudio. Setelah resume dari file,
+   stream input mulai lagi dari diam. Belum diuji dengan macOS.
+7. **Jaringan**: NAT libslirp (TCP/UDP keluar, DNS lewat resolver Android). Port forwarding masuk dan ICMP ping tidak
+   diatur di UI. Belum diuji dengan macOS.
+8. **QCOW2**: hanya v3 yang bisa ditulis (v2 dan citra dengan snapshot internal hanya dibaca, atau dikonversi saat impor).
+   Tidak didukung: enkripsi, file data eksternal, zstd, extended L2. Disk QCOW2 dan disk dengan snapshot tidak bisa
+   diubah ukurannya dari aplikasi.
+9. **Snapshot copy-on-write**: menghapus snapshot di tengah rantai belum bisa (hanya yang terbaru, atau gabungkan semua).
+   Snapshot dibuat saat Mac mati; tidak saat sedang berjalan.
+10. **FPCR.AH** (FEAT_AFP) tidak diiklankan ke guest dan tidak ada di SD870; bitnya dibuang. FCMLA/FCADD half-precision kini
+    dibulatkan sekali (FP16 perangkat keras di bawah FPCR guest). FMLAL (FHM) dihitung lewat FMA float, yang tepat karena
+    produk dua half muat persis di float.
+11. **LSE2**: akses tak sejajar di dalam 16 byte dijalankan atomik oleh helper memori (lebih lambat dari akses sejajar).
+    Lintas 16 byte, exclusive (LDXR/STXR) dan CASP tetap alignment fault, sama seperti perangkat keras LSE2.
+12. **Optimasi** (mode performa, jeda di latar belakang, 30 Hz hemat daya, cache pipeline Vulkan di cache aplikasi) sudah
+    diimplementasikan, tetapi efeknya pada FPS, suhu dan baterai belum diukur.
+13. **APK CI ditandatangani kunci debug sementara** sampai secret kunci rilis diset di repositori (lihat RELEASE_NOTES);
+    memperbarui antar-build tanpa kunci itu perlu uninstall.
+14. Shared folder dan clipboard memakai mekanisme Henge (butuh agen di guest); belum diuji.
