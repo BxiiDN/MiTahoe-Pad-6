@@ -160,7 +160,7 @@ set_target_properties(pvg_vulkan PROPERTIES IMPORTED_LOCATION ${PVG_RS_LIB})
 
 # ---- The app's library ---------------------------------------------------------
 add_library(mitahoe SHARED
-    ${NATIVE}/jni_bridge.c ${NATIVE}/host_probe.c ${NATIVE}/selftest.c ${NATIVE}/disk_tools.c ${NATIVE}/bootrom.c
+    ${NATIVE}/jni_bridge.c ${NATIVE}/host_probe.c ${NATIVE}/selftest.c ${NATIVE}/disk_tools.c ${NATIVE}/qcow2.c ${NATIVE}/bootrom.c
     ${NATIVE}/vk/mt_vulkan.c
     $<TARGET_OBJECTS:engine> $<TARGET_OBJECTS:selftest>
     $<TARGET_OBJECTS:r_plist> $<TARGET_OBJECTS:r_glue> $<TARGET_OBJECTS:r_usbmuxdc> $<TARGET_OBJECTS:r_imd>

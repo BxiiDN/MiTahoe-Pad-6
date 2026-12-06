@@ -88,6 +88,53 @@ static inline int property_get(const char *key, char *value, const char *default
 }
 STUB
 STUB_INC=$PWD/stub-include
+# What the driver calls outside the NDK. sync_wait/sync_merge: the kernel's sync_file interface directly (AOSP's
+# libsync is not public to apps). Android native buffers / gralloc: only for window-system images, which this
+# headless build never makes, so they report "not supported".
+cat > turnip-stubs.c <<'STUB'
+/* MiTahoe: Turnip's non-NDK dependencies for an app-loadable, headless driver. SPDX-License-Identifier: MIT */
+#include <errno.h>
+#include <poll.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <linux/sync_file.h>
+
+__attribute__((visibility("hidden"))) int sync_wait(int fd, int timeout) {
+    struct pollfd p = {.fd = fd, .events = POLLIN};
+    int r;
+    do r = poll(&p, 1, timeout);
+    while (r < 0 && (errno == EINTR || errno == EAGAIN));
+    if (r == 0) { errno = ETIME; return -1; }
+    if (r > 0 && (p.revents & (POLLERR | POLLNVAL))) { errno = EINVAL; return -1; }
+    return r > 0 ? 0 : -1;
+}
+
+__attribute__((visibility("hidden"))) int sync_merge(const char *name, int fd1, int fd2) {
+    struct sync_merge_data d;
+    memset(&d, 0, sizeof d);
+    strncpy(d.name, name ? name : "mitahoe", sizeof d.name - 1);
+    d.fd2 = fd2;
+    if (ioctl(fd1, SYNC_IOC_MERGE, &d) < 0) return -1;
+    return d.fence;
+}
+
+#define VK_ERROR_FEATURE_NOT_PRESENT (-8)
+__attribute__((visibility("hidden"))) int vk_android_import_anb(void *a, const void *b, const void *c, void *d) {
+    (void)a, (void)b, (void)c, (void)d;
+    return VK_ERROR_FEATURE_NOT_PRESENT;
+}
+__attribute__((visibility("hidden"))) int vk_android_get_anb_layout(const void *a, void *b, void *c, int d) {
+    (void)a, (void)b, (void)c, (void)d;
+    return VK_ERROR_FEATURE_NOT_PRESENT;
+}
+__attribute__((visibility("hidden"))) void *vk_android_get_ugralloc(void) { return NULL; }
+__attribute__((visibility("hidden"))) const void *AHardwareBuffer_getNativeHandle(const void *buffer) { (void)buffer; return NULL; }
+STUB
+"$TC/aarch64-linux-android$API-clang" -O2 -fPIC -Wall -c turnip-stubs.c -o turnip-stubs.o
+"$TC/llvm-ar" rcs libturnip-stubs.a turnip-stubs.o
+STUB_LIB=$PWD/libturnip-stubs.a
 cat > cross-android-aarch64 <<CROSS
 [binaries]
 c = ['$TC/aarch64-linux-android$API-clang']
@@ -105,8 +152,8 @@ c_args = ['-I$STUB_INC', '-I$WORK/mesa/include/android_stub']
 cpp_args = ['-I$STUB_INC', '-I$WORK/mesa/include/android_stub']
 # Every symbol resolved at link time (a missing one fails here, not at dlopen on the tablet); the C++
 # runtime inside the driver, so it needs no libc++_shared.so.
-c_link_args = ['-Wl,--no-undefined']
-cpp_link_args = ['-Wl,--no-undefined', '-static-libstdc++']
+c_link_args = ['-Wl,--no-undefined', '$STUB_LIB', '-llog']
+cpp_link_args = ['-Wl,--no-undefined', '-static-libstdc++', '$STUB_LIB', '-llog']
 
 [host_machine]
 system = 'android'

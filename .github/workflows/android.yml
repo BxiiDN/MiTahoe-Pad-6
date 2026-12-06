@@ -46,6 +46,17 @@ jobs:
         run: |
           clang -std=gnu11 -O2 -Wall -mcx16 -I../include test_lse2.c ../src/lse2_emu.c -lpthread -latomic -o test_lse2
           ./test_lse2
+      - name: test_qcow2 (QCOW2 v2/v3, 4 KB and 64 KB clusters, compressed and zero clusters -> raw sparse)
+        working-directory: app/src/main/cpp/native
+        run: |
+          python3 tests/make_qcow2.py "$RUNNER_TEMP/qcow2"
+          clang -std=gnu11 -O2 -Wall -I. tests/test_qcow2.c qcow2.c -lz -o test_qcow2
+          ./test_qcow2 "$RUNNER_TEMP/qcow2"
+      - name: test_perf (vCPU thread placement smoke test)
+        working-directory: app/src/main/cpp/port
+        run: |
+          clang -std=gnu11 -O1 -Wall -Iinclude tests/test_perf.c src/perf_android.c -lpthread -o test_perf
+          ./test_perf
       - name: Generated ELF test programs are up to date
         run: |
           python3 tools/gen_elf_tests.py

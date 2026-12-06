@@ -322,10 +322,25 @@ fun ImportScreen(onDone: () -> Unit) {
             try {
                 val tree = androidx.documentfile.provider.DocumentFile.fromTreeUri(context, uri)!!
                 val staging = File(context.cacheDir, "import-${System.currentTimeMillis()}").apply { mkdirs() }
-                val files = tree.listFiles().filter { it.isFile && (it.name ?: "").let { n -> n == "vm.json" || n.endsWith(".img") } }
+                val files = tree.listFiles().filter { it.isFile && (it.name ?: "").let { n -> n == "vm.json" || n.endsWith(".img") || n.endsWith(".qcow2") } }
                 val total = files.sumOf { it.length() }
                 var done = 0L
                 for (f in files) {
+                    if (f.name!!.endsWith(".qcow2")) {
+                        // QEMU disk: converted to the raw sparse disk the engine boots (disk.qcow2 -> disk.img).
+                        val out = File(staging, f.name!!.removeSuffix(".qcow2") + ".img")
+                        if (out.exists()) continue
+                        val watch = Thread {
+                            try { while (true) { val p = NativeBridge.diskQcow2Progress(); if (p[1] > 0) progress = p[0].toFloat() / p[1]; Thread.sleep(250) } }
+                            catch (_: InterruptedException) {}
+                        }.apply { start() }
+                        val err = try {
+                            context.contentResolver.openFileDescriptor(f.uri, "r")!!.use { NativeBridge.diskQcow2ToRaw(it.fd, out.path) }
+                        } finally { watch.interrupt() }
+                        if (err != null) throw java.io.IOException("${f.name}: $err")
+                        done += f.length()
+                        continue
+                    }
                     context.contentResolver.openInputStream(f.uri)!!.use { input ->
                         File(staging, f.name!!).outputStream().use { out ->
                             done = VmRepository.sparseCopy(input, out, f.length(), done, total) { d, t -> if (t > 0) progress = d.toFloat() / t }
@@ -345,7 +360,7 @@ fun ImportScreen(onDone: () -> Unit) {
             Button(onClick = { pickIpsw.launch(arrayOf("*/*")) }) { Text("Choose IPSW") }
         }
         SectionCard("A virtual machine (disk with macOS on it)") {
-            Text("Pick a folder holding disk.img (raw), aux.img and optionally vm.json — a MiTahoe backup, or a Henge / Virtualization.framework machine's files. Disks are copied sparse.", color = Muted)
+            Text("Pick a folder holding disk.img (raw) or disk.qcow2 (QEMU, converted), aux.img and optionally vm.json — a MiTahoe backup, or a Henge / Virtualization.framework machine's files. Disks are copied sparse.", color = Muted)
             Button(onClick = { pickVm.launch(null) }) { Text("Choose machine folder") }
         }
         if (progress in 0.001f..0.999f) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())

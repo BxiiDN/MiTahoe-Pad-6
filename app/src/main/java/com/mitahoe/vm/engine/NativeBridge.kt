@@ -33,6 +33,10 @@ object NativeBridge {
     @JvmStatic external fun diskCreate(path: String, bytes: Long): String?
     @JvmStatic external fun diskResize(path: String, bytes: Long): String?
     @JvmStatic external fun diskAllocated(path: String): Long
+    /** QCOW2 (open descriptor) to a raw sparse disk at [out]; null, or why not. */
+    @JvmStatic external fun diskQcow2ToRaw(fd: Int, out: String): String?
+    /** [bytes done, disk size] of the QCOW2 conversion in progress. */
+    @JvmStatic external fun diskQcow2Progress(): LongArray
     @JvmStatic external fun makeAux(path: String): Int
 
     // The machine

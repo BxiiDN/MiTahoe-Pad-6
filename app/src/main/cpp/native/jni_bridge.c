@@ -22,6 +22,7 @@
 #include "mitahoe_hostemu.h"
 #include "mitahoe_lse2.h"
 #include "mitahoe_perf.h"
+#include "qcow2.h"
 #include "mitahoe_native.h"
 #include "vk/mt_vulkan.h"
 
@@ -318,6 +319,27 @@ JNIEXPORT jstring JNICALL FN(vmStats)(JNIEnv *env, jclass cls) {
     n += mitahoe_perf_describe(s + n, 4096 - (size_t)n - 2);
     snprintf(s + n, 4096 - (size_t)n, "}");
     return jstr_free(env, s);
+}
+
+/* A QCOW2 image (an open, readable descriptor; the caller closes it) to a raw sparse disk. null, or the reason. */
+JNIEXPORT jstring JNICALL FN(diskQcow2ToRaw)(JNIEnv *env, jclass cls, jint fd, jstring out) {
+    (void)cls;
+    const char *o = (*env)->GetStringUTFChars(env, out, NULL);
+    char err[256] = "";
+    int rc = mitahoe_qcow2_to_raw(fd, o, err, sizeof err);
+    (*env)->ReleaseStringUTFChars(env, out, o);
+    return rc == 0 ? NULL : (*env)->NewStringUTF(env, err);
+}
+
+/* [bytes done, disk size] of the QCOW2 conversion in progress. */
+JNIEXPORT jlongArray JNICALL FN(diskQcow2Progress)(JNIEnv *env, jclass cls) {
+    (void)cls;
+    uint64_t d, t;
+    mitahoe_qcow2_progress(&d, &t);
+    jlong v[2] = {(jlong)d, (jlong)t};
+    jlongArray a = (*env)->NewLongArray(env, 2);
+    if (a) (*env)->SetLongArrayRegion(env, a, 0, 2, v);
+    return a;
 }
 
 /* 0 powersave, 1 balanced, 2 performance: where the guest's CPU threads run and at what priority. */
