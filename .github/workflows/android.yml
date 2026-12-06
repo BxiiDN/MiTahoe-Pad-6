@@ -258,6 +258,40 @@ jobs:
           name: slirp-android
           path: out-slirp/
 
+  engine-arm64:
+    # The engine's CPU/JIT/MMU/LSE2/SMP suites on real ARM hardware (Linux, not Android, not the Snapdragon 870).
+    name: Engine suites on arm64 Linux (JIT on real ARM)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: clang
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+      - name: Build
+        run: tools/build-engine-tests-linux.sh engine-tests
+      - name: Run each suite
+        run: |
+          lscpu | head -20
+          fail=0
+          for t in classify operands jit_region jit mem mmu exc lse2 smp dt_fixup; do
+            ./engine-tests $t > r-$t.json || fail=1
+            python3 - "$t" <<'PY'
+          import json, sys
+          t = sys.argv[1]
+          r = json.load(open(f"r-{t}.json"))
+          for s in r["suites"]:
+              print(f"{s['name']:10s} {s['result']:8s} {s['seconds']:.1f} s  {s['what']}")
+              if s["result"] != "pass":
+                  print(s["log"][-3000:])
+          PY
+          done
+          exit $fail
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: engine-arm64-results
+          path: r-*.json
+
   apk:
     name: APK (arm64-v8a)
     runs-on: ubuntu-24.04
