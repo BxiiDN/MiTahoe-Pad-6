@@ -17,6 +17,28 @@ WORK=${WORK:-$PWD/turnip-build}
 mkdir -p "$WORK" "$OUT"
 cd "$WORK"
 [ -d mesa ] || git clone --depth 1 --branch "$TAG" https://gitlab.freedesktop.org/mesa/mesa.git mesa
+# Mesa's Android tracing includes <cutils/trace.h> (libcutils, not loadable by apps): tracing off, as no-ops.
+mkdir -p stub-include/cutils
+cat > stub-include/cutils/trace.h <<'STUB'
+/* MiTahoe: Android systrace hooks as no-ops (no libcutils). */
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#define ATRACE_TAG_GRAPHICS (1 << 1)
+#define ATRACE_TAG_ALWAYS 1
+static inline bool atrace_is_tag_enabled(uint64_t tag) { (void)tag; return false; }
+static inline void atrace_begin(uint64_t tag, const char *name) { (void)tag; (void)name; }
+static inline void atrace_end(uint64_t tag) { (void)tag; }
+static inline void atrace_async_begin(uint64_t tag, const char *name, int32_t cookie) { (void)tag; (void)name; (void)cookie; }
+static inline void atrace_async_end(uint64_t tag, const char *name, int32_t cookie) { (void)tag; (void)name; (void)cookie; }
+static inline void atrace_int(uint64_t tag, const char *name, int32_t value) { (void)tag; (void)name; (void)value; }
+static inline void atrace_int64(uint64_t tag, const char *name, int64_t value) { (void)tag; (void)name; (void)value; }
+#define ATRACE_ENABLED() false
+#define ATRACE_BEGIN(name) ((void)0)
+#define ATRACE_END() ((void)0)
+#define ATRACE_INT(name, value) ((void)0)
+STUB
+STUB_INC=$PWD/stub-include
 cat > cross-android-aarch64 <<CROSS
 [binaries]
 c = ['$TC/aarch64-linux-android$API-clang']
@@ -26,6 +48,10 @@ cpp_ld = 'lld'
 ar = '$TC/llvm-ar'
 strip = '$TC/llvm-strip'
 pkg-config = '/bin/false'
+
+[built-in options]
+c_args = ['-I$STUB_INC']
+cpp_args = ['-I$STUB_INC']
 
 [host_machine]
 system = 'android'
