@@ -99,7 +99,7 @@ set(ENGINE_SRC
     ${HENGE}/host/install.c ${HENGE}/ios/Henge/Native/henge-vm.c
     ${PORT}/src/mach_compat.c ${PORT}/src/jit_region_android.c ${PORT}/src/dispatch_compat.c
     ${PORT}/src/posix_compat.c ${PORT}/src/commoncrypto_mbedtls.c ${PORT}/src/host_stubs_android.c
-    ${PORT}/src/henge_android_jit.c ${PORT}/src/hostemu.c ${PORT}/src/enter_elf.S
+    ${PORT}/src/henge_android_jit.c ${PORT}/src/hostemu.c ${PORT}/src/lse2_emu.c ${PORT}/src/enter_elf.S
     ${NATIVE}/pvg_medfa.c)
 add_library(engine OBJECT ${ENGINE_SRC})
 target_include_directories(engine PUBLIC

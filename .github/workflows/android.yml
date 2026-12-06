@@ -41,6 +41,11 @@ jobs:
           clang -std=gnu11 -O1 -Wall -Wno-unused-function -I../include -I$H/core -I$H/host -I$H/devices -I../compat \
             -include ../compat/mitahoe_compat.h test_hostemu.c -lm -o test_hostemu
           ./test_hostemu
+      - name: test_lse2 (unaligned atomics inside 16 bytes, every offset, four threads)
+        working-directory: app/src/main/cpp/port/tests
+        run: |
+          clang -std=gnu11 -O2 -Wall -mcx16 -I../include test_lse2.c ../src/lse2_emu.c -lpthread -latomic -o test_lse2
+          ./test_lse2
       - name: Generated ELF test programs are up to date
         run: |
           python3 tools/gen_elf_tests.py

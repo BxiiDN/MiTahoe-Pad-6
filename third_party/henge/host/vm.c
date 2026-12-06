@@ -1,3 +1,6 @@
+#ifdef __ANDROID__
+#include "mitahoe_lse2.h"
+#endif
 #include "vm.h"
 #include "pvg_lite.h"
 
@@ -165,6 +168,10 @@ static struct sigaction prior_ill, prior_bus, prior_segv;
 static void on_ill(int sig, siginfo_t *info, void *ctx) {
     ucontext_t *uc = ctx;
     uint64_t pc = UC_PC(uc), rx = (uint64_t)(uintptr_t)m.jit.base, size = (uint64_t)m.jit.capacity * 4;
+#ifdef __ANDROID__
+    /* An unaligned atomic inside 16 bytes: legal on the guest's CPU (LSE2), a fault on this one. Do it atomically. */
+    if (sig == SIGBUS && mitahoe_lse2_fixup(ctx, info, rx, size)) return;
+#endif
     uint64_t used = (uint64_t)m.jit.used * 4;
     int in_rx = pc >= rx && pc < rx + size;
     int fetch = (uint64_t)(uintptr_t)info->si_addr == pc;
