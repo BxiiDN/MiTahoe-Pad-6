@@ -23,10 +23,15 @@
 #include "mitahoe_lse2.h"
 #include "mitahoe_perf.h"
 #include "qcow2.h"
+#include "mitahoe_q2.h"
+#include <fcntl.h>
+#include <libgen.h>
+#include <sys/stat.h>
 #include "mitahoe_audio.h"
 #include "virtio_snd.h"
 #include "dns_proxy.h"
 #include "net_slirp.h"
+int mitahoe_net_built(void); /* port/src/host_stubs_android.c */
 #include "mitahoe_native.h"
 #include "vk/mt_vulkan.h"
 
@@ -343,6 +348,72 @@ JNIEXPORT jstring JNICALL FN(diskQcow2ToRaw)(JNIEnv *env, jclass cls, jint fd, j
     return rc == 0 ? NULL : (*env)->NewStringUTF(env, err);
 }
 
+/* A copy-on-write overlay at `path` over `backing` (a file name in the same folder, raw or QCOW2): the
+   backing file stays as it is (a snapshot) and writes go to the overlay. null, or the reason. */
+JNIEXPORT jstring JNICALL FN(diskOverlay)(JNIEnv *env, jclass cls, jstring jpath, jstring jbacking) {
+    (void)cls;
+    const char *path = (*env)->GetStringUTFChars(env, jpath, NULL), *backing = (*env)->GetStringUTFChars(env, jbacking, NULL);
+    char err[256] = "", dir[1024], full[1536];
+    snprintf(dir, sizeof dir, "%s", path);
+    snprintf(full, sizeof full, "%s/%s", dirname(dir), backing);
+    uint64_t size = 0;
+    const char *fmt = "raw";
+    int fd = open(full, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) snprintf(err, sizeof err, "Cannot open %s", full);
+    else {
+        if (mitahoe_q2_probe(fd)) {
+            fmt = "qcow2";
+            if (mitahoe_q2_stat(full, &size, NULL, NULL, NULL, 0) != 0) snprintf(err, sizeof err, "Cannot read %s", full);
+        } else {
+            struct stat st;
+            if (fstat(fd, &st) == 0) size = (uint64_t)st.st_size;
+        }
+        close(fd);
+    }
+    if (!err[0] && size == 0) snprintf(err, sizeof err, "%s is empty", full);
+    if (!err[0]) mitahoe_q2_create(path, size, backing, fmt, 16, err, sizeof err);
+    (*env)->ReleaseStringUTFChars(env, jpath, path);
+    (*env)->ReleaseStringUTFChars(env, jbacking, backing);
+    return err[0] ? (*env)->NewStringUTF(env, err) : NULL;
+}
+
+/* Writes what the overlays from `top` down to `base` hold into `base`. null, or the reason. */
+JNIEXPORT jstring JNICALL FN(diskCommit)(JNIEnv *env, jclass cls, jstring jtop, jstring jbase) {
+    (void)cls;
+    const char *top = (*env)->GetStringUTFChars(env, jtop, NULL), *base = (*env)->GetStringUTFChars(env, jbase, NULL);
+    char err[256] = "";
+    int rc = mitahoe_q2_commit(top, base, NULL, err, sizeof err);
+    (*env)->ReleaseStringUTFChars(env, jtop, top);
+    (*env)->ReleaseStringUTFChars(env, jbase, base);
+    return rc == 0 ? NULL : (*env)->NewStringUTF(env, err[0] ? err : "commit failed");
+}
+
+/* JSON: {"format":"qcow2"|"raw","size":..,"allocated_clusters":..,"cluster":..,"backing":".."} */
+JNIEXPORT jstring JNICALL FN(diskInfo)(JNIEnv *env, jclass cls, jstring jpath) {
+    (void)cls;
+    const char *path = (*env)->GetStringUTFChars(env, jpath, NULL);
+    char out[1400];
+    uint64_t size = 0, alloc = 0;
+    uint32_t cb = 0;
+    char backing[1024] = "";
+    if (mitahoe_q2_stat(path, &size, &alloc, &cb, backing, sizeof backing) == 0) {
+        char e2[128];
+        Q2 *w = mitahoe_q2_open(path, 0, e2, sizeof e2); /* can it run as a disk (v3, no internal snapshots)? */
+        if (w) mitahoe_q2_close(w);
+        snprintf(out, sizeof out, "{\"format\":\"qcow2\",\"size\":%llu,\"allocated_clusters\":%llu,\"cluster\":%u,\"backing\":\"%s\",\"writable\":%s}",
+                 (unsigned long long)size, (unsigned long long)alloc, cb, backing, w ? "true" : "false");
+    }
+    else {
+        struct stat st;
+        if (stat(path, &st) == 0)
+            snprintf(out, sizeof out, "{\"format\":\"raw\",\"size\":%lld,\"allocated_bytes\":%lld}", (long long)st.st_size,
+                     (long long)st.st_blocks * 512);
+        else snprintf(out, sizeof out, "{\"format\":\"missing\"}");
+    }
+    (*env)->ReleaseStringUTFChars(env, jpath, path);
+    return (*env)->NewStringUTF(env, out);
+}
+
 /* [bytes done, disk size] of the QCOW2 conversion in progress. */
 JNIEXPORT jlongArray JNICALL FN(diskQcow2Progress)(JNIEnv *env, jclass cls) {
     (void)cls;
@@ -353,8 +424,6 @@ JNIEXPORT jlongArray JNICALL FN(diskQcow2Progress)(JNIEnv *env, jclass cls) {
     if (a) (*env)->SetLongArrayRegion(env, a, 0, 2, v);
     return a;
 }
-
-int mitahoe_net_built(void);
 
 /* Before boot: whether the guest gets a microphone (an input stream on its sound device). */
 JNIEXPORT void JNICALL FN(setAudioInput)(JNIEnv *env, jclass cls, jboolean on) { (void)env; (void)cls; hv_virtio_snd_set_input(on); }

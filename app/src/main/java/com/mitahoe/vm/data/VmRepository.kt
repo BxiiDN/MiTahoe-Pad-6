@@ -17,7 +17,99 @@ class VmRepository(private val context: Context) {
         if (storageRoot.isNotEmpty()) File(storageRoot, "machines") else File(context.filesDir, "machines")
 
     fun folder(vm: VmConfig): File = File(root(vm.storageRoot), vm.id)
-    fun disk(vm: VmConfig) = File(folder(vm), "disk.img")
+    /** The disk the machine runs on: the top of its snapshot chain (disk.chain), else disk.img, else disk.qcow2. */
+    fun disk(vm: VmConfig) = File(folder(vm), chain(vm).last())
+    private fun chainFile(vm: VmConfig) = File(folder(vm), "disk.chain")
+    private fun snapshotsFile(vm: VmConfig) = File(folder(vm), "snapshots.json")
+    private fun baseName(vm: VmConfig) =
+        if (!File(folder(vm), "disk.img").isFile && File(folder(vm), "disk.qcow2").isFile) "disk.qcow2" else "disk.img"
+    /** Disk files from the bottom (the original disk) to the top (where writes go). */
+    fun chain(vm: VmConfig): List<String> =
+        chainFile(vm).takeIf { it.isFile }?.readLines()?.map { it.trim() }?.filter { it.isNotEmpty() }?.takeIf { it.isNotEmpty() }
+            ?: listOf(baseName(vm))
+    private fun writeChain(vm: VmConfig, names: List<String>) {
+        val tmp = File(folder(vm), "disk.chain.tmp")
+        tmp.writeText(names.joinToString("\n") + "\n")
+        tmp.renameTo(chainFile(vm))
+    }
+
+    /** A copy-on-write snapshot: [layer] is the disk file frozen when it was taken; [aux] the auxiliary storage then. */
+    data class Snapshot(val name: String, val layer: String, val aux: String, val created: Long)
+
+    fun snapshots(vm: VmConfig): List<Snapshot> {
+        val f = snapshotsFile(vm)
+        if (!f.isFile) return emptyList()
+        val a = org.json.JSONArray(f.readText())
+        return (0 until a.length()).map { i -> a.getJSONObject(i).let { Snapshot(it.getString("name"), it.getString("layer"), it.getString("aux"), it.getLong("created")) } }
+    }
+    private fun writeSnapshots(vm: VmConfig, list: List<Snapshot>) {
+        val a = org.json.JSONArray()
+        list.forEach { a.put(JSONObject().put("name", it.name).put("layer", it.layer).put("aux", it.aux).put("created", it.created)) }
+        val tmp = File(folder(vm), "snapshots.json.tmp")
+        tmp.writeText(a.toString())
+        tmp.renameTo(snapshotsFile(vm))
+    }
+
+    /** Freezes the current disk as a snapshot and continues on a new, empty overlay above it. Instant: nothing is copied
+     *  except the small auxiliary storage. The machine must be stopped (a suspended state is kept: it matches the disk). */
+    fun snapshotCreate(vm: VmConfig, name: String): String? {
+        if (savedState(vm).isFile) return "This Mac has a saved (suspended) state: resume it and shut it down first"
+        val names = chain(vm)
+        val stamp = System.currentTimeMillis()
+        val overlay = "layer-$stamp.qcow2"
+        val auxCopy = "aux-$stamp.img"
+        try { aux(vm).copyTo(File(folder(vm), auxCopy)) } catch (e: Exception) { return "Cannot copy the auxiliary storage: ${e.message}" }
+        NativeBridge.diskOverlay(File(folder(vm), overlay).path, names.last())?.let { File(folder(vm), auxCopy).delete(); return it }
+        writeChain(vm, names + overlay)
+        writeSnapshots(vm, snapshots(vm) + Snapshot(name.ifBlank { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(stamp)) }, names.last(), auxCopy, stamp))
+        return null
+    }
+
+    /** Back to [snap]: everything written since is discarded (layers above it, their snapshots, the saved state). */
+    fun snapshotRevert(vm: VmConfig, snap: Snapshot): String? {
+        val names = chain(vm)
+        val k = names.indexOf(snap.layer)
+        if (k < 0) return "The snapshot's disk layer ${snap.layer} is missing"
+        val stamp = System.currentTimeMillis()
+        val overlay = "layer-$stamp.qcow2"
+        NativeBridge.diskOverlay(File(folder(vm), overlay).path, snap.layer)?.let { return it }
+        try { File(folder(vm), snap.aux).copyTo(aux(vm), overwrite = true) } catch (e: Exception) { File(folder(vm), overlay).delete(); return "Cannot restore the auxiliary storage: ${e.message}" }
+        writeChain(vm, names.take(k + 1) + overlay)
+        names.drop(k + 1).forEach { File(folder(vm), it).delete() }
+        val keep = snapshots(vm).filter { names.indexOf(it.layer) <= k }
+        snapshots(vm).filter { it !in keep }.forEach { File(folder(vm), it.aux).delete() }
+        writeSnapshots(vm, keep)
+        savedState(vm).delete()
+        return null
+    }
+
+    /** Deletes the newest snapshot, keeping the current contents: the top overlay is written into the layer it froze. */
+    fun snapshotDeleteLatest(vm: VmConfig): String? {
+        val names = chain(vm)
+        val snaps = snapshots(vm)
+        if (names.size < 2 || snaps.isEmpty()) return "No snapshot to delete"
+        val top = File(folder(vm), names.last())
+        val below = File(folder(vm), names[names.size - 2])
+        NativeBridge.diskCommit(top.path, below.path)?.let { return it }
+        writeChain(vm, names.dropLast(1))
+        top.delete()
+        File(folder(vm), snaps.last().aux).delete()
+        writeSnapshots(vm, snaps.dropLast(1))
+        return null
+    }
+
+    /** Writes every snapshot layer into the original disk and removes all snapshots. */
+    fun snapshotsMerge(vm: VmConfig): String? {
+        val names = chain(vm)
+        if (names.size < 2) return null
+        NativeBridge.diskCommit(File(folder(vm), names.last()).path, File(folder(vm), names.first()).path)?.let { return it }
+        writeChain(vm, names.take(1))
+        names.drop(1).forEach { File(folder(vm), it).delete() }
+        snapshots(vm).forEach { File(folder(vm), it.aux).delete() }
+        snapshotsFile(vm).delete()
+        chainFile(vm).delete()
+        return null
+    }
     fun secondDisk(vm: VmConfig) = File(folder(vm), "disk2.img")
     fun aux(vm: VmConfig) = File(folder(vm), "aux.img")
     fun savedState(vm: VmConfig) = File(folder(vm), "suspend.state")
@@ -73,6 +165,9 @@ class VmRepository(private val context: Context) {
     fun delete(vm: VmConfig): Boolean = folder(vm).deleteRecursively()
 
     fun resizeDisk(vm: VmConfig, newGb: Int): String? {
+        if (chain(vm).size > 1) return "Merge or delete the snapshots before resizing the disk"
+        if (disk(vm).name.endsWith(".qcow2")) return "A QCOW2 disk cannot be resized here; resize it with qemu-img"
+        if (newGb.toLong() shl 30 < disk(vm).length()) return "The disk can only grow (macOS does not shrink its container)"
         val err = NativeBridge.diskResize(disk(vm).path, newGb.toLong() shl 30)
         if (err == null) save(vm.copy(diskGb = newGb))
         return err
@@ -114,7 +209,8 @@ class VmRepository(private val context: Context) {
         val json = File(src, "vm.json")
         val base = if (json.isFile) VmConfig.fromJson(JSONObject(json.readText())) else VmConfig(name = src.name, installed = true)
         val vm = base.copy(id = java.util.UUID.randomUUID().toString(), storageRoot = "", createdAt = System.currentTimeMillis())
-        if (!File(src, "disk.img").isFile) return Result.failure(IllegalArgumentException("No disk.img in ${src.path}"))
+        if (!File(src, "disk.img").isFile && !File(src, "disk.qcow2").isFile)
+            return Result.failure(IllegalArgumentException("No disk.img or disk.qcow2 in ${src.path}"))
         copyMachine(src, folder(vm), progress)
         if (!aux(vm).isFile) NativeBridge.makeAux(aux(vm).path)
         save(vm)

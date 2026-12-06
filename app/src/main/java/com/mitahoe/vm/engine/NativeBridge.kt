@@ -35,6 +35,12 @@ object NativeBridge {
     @JvmStatic external fun diskAllocated(path: String): Long
     /** QCOW2 (open descriptor) to a raw sparse disk at [out]; null, or why not. */
     @JvmStatic external fun diskQcow2ToRaw(fd: Int, out: String): String?
+    /** A copy-on-write overlay [path] over [backing] (a file name in the same folder). null, or why not. */
+    @JvmStatic external fun diskOverlay(path: String, backing: String): String?
+    /** Writes the overlays from [top] down into [base]. null, or why not. */
+    @JvmStatic external fun diskCommit(top: String, base: String): String?
+    /** JSON: format (qcow2/raw), size, allocated, backing. */
+    @JvmStatic external fun diskInfo(path: String): String
     /** [bytes done, disk size] of the QCOW2 conversion in progress. */
     @JvmStatic external fun diskQcow2Progress(): LongArray
     @JvmStatic external fun makeAux(path: String): Int

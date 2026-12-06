@@ -7,13 +7,40 @@
 #include <sys/stat.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <stdio.h>
 
 #define DISK_IO_CHUNK (128u << 20)
 
+/* MiTahoe: QCOW2 images (and the overlays snapshots are made of) open through port/src/qcow2_rw.c. */
+#if __has_include("mitahoe_q2.h")
+#include "mitahoe_q2.h"
+#define HV_QCOW2 1
+#else
+#define HV_QCOW2 0
+#endif
+
 int hv_disk_open(HvDisk *d, const char *path, uint64_t offset, int readonly) {
     d->wfd = -1;
+    d->q2 = NULL;
     d->fd = open(path, readonly ? O_RDONLY : O_RDWR);
     if (d->fd < 0) return -1;
+#if HV_QCOW2
+    if (offset == 0 && mitahoe_q2_probe(d->fd)) {
+        char err[256];
+        Q2 *q = mitahoe_q2_open(path, readonly, err, sizeof err);
+        if (!q) {
+            fprintf(stderr, "hengevm: %s: %s\n", path, err);
+            close(d->fd);
+            d->fd = -1;
+            return -1;
+        }
+        d->q2 = q;
+        d->offset = 0;
+        d->size = mitahoe_q2_size(q);
+        d->readonly = readonly;
+        return 0;
+    }
+#endif
     struct stat st;
     if (fstat(d->fd, &st) != 0 || (uint64_t)st.st_size < offset) {
         close(d->fd);
@@ -39,6 +66,12 @@ int hv_disk_open(HvDisk *d, const char *path, uint64_t offset, int readonly) {
 }
 
 void hv_disk_close(HvDisk *d) {
+#if HV_QCOW2
+    if (d->q2) {
+        if (mitahoe_q2_close(d->q2) != 0) fprintf(stderr, "hengevm: finishing the QCOW2 image failed\n");
+        d->q2 = NULL;
+    }
+#endif
     if (d->fd >= 0) close(d->fd);
     if (d->wfd >= 0) close(d->wfd);
     d->fd = d->wfd = -1;
@@ -46,6 +79,9 @@ void hv_disk_close(HvDisk *d) {
 
 int hv_disk_read(HvDisk *d, uint64_t off, void *buf, uint64_t len) {
     if (off > d->size || len > d->size - off) return -1;
+#if HV_QCOW2
+    if (d->q2) return mitahoe_q2_read(d->q2, off, buf, len);
+#endif
     uint8_t *p = buf;
     while (len) {
         size_t count = len > DISK_IO_CHUNK ? DISK_IO_CHUNK : (size_t)len;
@@ -61,6 +97,9 @@ int hv_disk_read(HvDisk *d, uint64_t off, void *buf, uint64_t len) {
 
 int hv_disk_write(HvDisk *d, uint64_t off, const void *buf, uint64_t len) {
     if (d->readonly || off > d->size || len > d->size - off) return -1;
+#if HV_QCOW2
+    if (d->q2) return mitahoe_q2_write(d->q2, off, buf, len);
+#endif
     const uint8_t *p = buf;
     while (len) {
         size_t count = len > DISK_IO_CHUNK ? DISK_IO_CHUNK : (size_t)len;
@@ -78,6 +117,9 @@ int hv_disk_write(HvDisk *d, uint64_t off, const void *buf, uint64_t len) {
    host runs; 2 fcntl(F_BARRIERFSYNC). */
 int hv_disk_flush(HvDisk *d) {
     if (d->readonly) return 0;
+#if HV_QCOW2
+    if (d->q2) return hv_knob[HV_K_FLUSH] == 1 ? 0 : mitahoe_q2_flush(d->q2);
+#endif
     switch (hv_knob[HV_K_FLUSH]) {
     case 1: return 0;
     case 2: return fcntl(d->fd, F_BARRIERFSYNC) == -1 ? -1 : 0;

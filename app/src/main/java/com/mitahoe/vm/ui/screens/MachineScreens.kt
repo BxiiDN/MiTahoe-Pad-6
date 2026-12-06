@@ -97,6 +97,7 @@ fun VmListScreen(onCreate: () -> Unit, onDownload: () -> Unit) {
     var vms by remember { mutableStateOf(repo.all()) }
     var confirmDelete by remember { mutableStateOf<VmConfig?>(null) }
     var installFor by remember { mutableStateOf<VmConfig?>(null) }
+    var snapFor by remember { mutableStateOf<VmConfig?>(null) }
     LaunchedEffect(status.runningVmId, status.task) { vms = repo.all() }
 
     Column(Modifier.fillMaxSize()) {
@@ -143,15 +144,14 @@ fun VmListScreen(onCreate: () -> Unit, onDownload: () -> Unit) {
                             else OutlinedButton(onClick = { VmService.pause() }) { Text("Pause") }
                             OutlinedButton(onClick = { VmService.suspend(context, vm) }) { Text("Suspend (save state)") }
                         }
-                        if (!running) OutlinedButton(onClick = {
-                            Thread { repo.backup(vm, settings.reportsDir.parentFile ?: context.filesDir) { _, _ -> } }.start()
-                        }) { Text("Snapshot") }
+                        if (!running) OutlinedButton(onClick = { snapFor = vm }) { Text("Snapshots (${repo.snapshots(vm).size})") }
                         if (!running) TextButton(onClick = { confirmDelete = vm }) { Text("Delete", color = Bad) }
                     }
                 }
             }
         }
     }
+    snapFor?.let { vm -> SnapshotDialog(vm, repo) { snapFor = null } }
     confirmDelete?.let { vm ->
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
@@ -337,7 +337,15 @@ fun ImportScreen(onDone: () -> Unit) {
                 var done = 0L
                 for (f in files) {
                     if (f.name!!.endsWith(".qcow2")) {
-                        // QEMU disk: converted to the raw sparse disk the engine boots (disk.qcow2 -> disk.img).
+                        // A QCOW2 v3 disk runs as it is (copied); v2 or one with internal snapshots is converted to raw.
+                        val kept = File(staging, f.name!!)
+                        context.contentResolver.openInputStream(f.uri)!!.use { input -> kept.outputStream().use { input.copyTo(it, 1 shl 20) } }
+                        val info = org.json.JSONObject(NativeBridge.diskInfo(kept.path))
+                        if (info.optString("format") == "qcow2" && info.optBoolean("writable") && info.optString("backing").isEmpty()) {
+                            done += f.length(); progress = if (total > 0) done.toFloat() / total else 0f
+                            continue
+                        }
+                        kept.delete()
                         val out = File(staging, f.name!!.removeSuffix(".qcow2") + ".img")
                         if (out.exists()) continue
                         val watch = Thread {
@@ -370,11 +378,68 @@ fun ImportScreen(onDone: () -> Unit) {
             Button(onClick = { pickIpsw.launch(arrayOf("*/*")) }) { Text("Choose IPSW") }
         }
         SectionCard("A virtual machine (disk with macOS on it)") {
-            Text("Pick a folder holding disk.img (raw) or disk.qcow2 (QEMU, converted), aux.img and optionally vm.json — a MiTahoe backup, or a Henge / Virtualization.framework machine's files. Disks are copied sparse.", color = Muted)
+            Text("Pick a folder holding disk.img (raw) or disk.qcow2 (QEMU: v3 runs as it is, v2 is converted), aux.img and optionally vm.json — a MiTahoe backup, or a Henge / Virtualization.framework machine's files. Disks are copied sparse.", color = Muted)
             Button(onClick = { pickVm.launch(null) }) { Text("Choose machine folder") }
         }
         if (progress in 0.001f..0.999f) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
         message?.let { Text(it, color = Snow) }
         TextButton(onClick = onDone) { Text("Back to My Virtual Machines") }
+    }
+}
+
+
+/** Copy-on-write snapshots: taking one is instant (the disk is frozen and a thin overlay takes the writes). */
+@Composable
+fun SnapshotDialog(vm: VmConfig, repo: VmRepository, onClose: () -> Unit) {
+    var list by remember { mutableStateOf(repo.snapshots(vm)) }
+    var name by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var confirmRevert by remember { mutableStateOf<VmRepository.Snapshot?>(null) }
+    fun run(what: () -> String?, done: String) {
+        busy = true
+        Thread {
+            val err = what()
+            message = err ?: done
+            list = repo.snapshots(vm)
+            busy = false
+        }.start()
+    }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onClose() },
+        title = { Text("Snapshots of ${vm.name}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Taking a snapshot is instant: the disk is frozen and new writes go to a thin overlay (copy-on-write).", color = Muted, fontSize = 13.sp)
+                OutlinedTextField(name, { name = it }, label = { Text("New snapshot name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Button(enabled = !busy, onClick = { run({ repo.snapshotCreate(vm, name) }, "Snapshot taken"); name = "" }) { Text("Take snapshot") }
+                if (list.isEmpty()) Text("No snapshots yet.", color = Muted)
+                list.asReversed().forEach { sn ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(sn.name)
+                            Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(sn.created)), color = Muted, fontSize = 12.sp)
+                        }
+                        TextButton(enabled = !busy, onClick = { confirmRevert = sn }) { Text("Revert") }
+                    }
+                }
+                if (list.isNotEmpty()) {
+                    OutlinedButton(enabled = !busy, onClick = { run({ repo.snapshotDeleteLatest(vm) }, "Newest snapshot deleted (current contents kept)") }) { Text("Delete newest snapshot") }
+                    OutlinedButton(enabled = !busy, onClick = { run({ repo.snapshotsMerge(vm) }, "All snapshots merged into the disk") }) { Text("Merge all into the disk") }
+                }
+                if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                message?.let { Text(it, color = Snow) }
+            }
+        },
+        confirmButton = { TextButton(enabled = !busy, onClick = onClose) { Text("Close") } },
+    )
+    confirmRevert?.let { sn ->
+        AlertDialog(
+            onDismissRequest = { confirmRevert = null },
+            title = { Text("Revert to \"${sn.name}\"?") },
+            text = { Text("Everything written since this snapshot, newer snapshots and any saved state are discarded.") },
+            confirmButton = { TextButton(onClick = { confirmRevert = null; run({ repo.snapshotRevert(vm, sn) }, "Reverted to ${sn.name}") }) { Text("Revert", color = Bad) } },
+            dismissButton = { TextButton(onClick = { confirmRevert = null }) { Text("Cancel") } },
+        )
     }
 }

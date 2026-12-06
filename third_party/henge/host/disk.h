@@ -11,6 +11,7 @@ typedef struct HvDisk {
     uint64_t offset;
     uint64_t size;   /* bytes visible to the guest */
     int readonly;
+    void *q2;        /* MiTahoe: a QCOW2 image (port/src/qcow2_rw.c) instead of a raw file; NULL for raw */
 } HvDisk;
 
 int hv_disk_open(HvDisk *d, const char *path, uint64_t offset, int readonly);

@@ -57,6 +57,22 @@ jobs:
           python3 tests/make_qcow2.py "$RUNNER_TEMP/qcow2"
           clang -std=gnu11 -O2 -Wall -I. tests/test_qcow2.c qcow2.c -lz -o test_qcow2
           ./test_qcow2 "$RUNNER_TEMP/qcow2"
+      - name: test_q2 (QCOW2 as a running disk, overlays, commit) and qemu-img's own check of what it wrote
+        run: |
+          sudo apt-get install -y qemu-utils > /dev/null
+          D=$RUNNER_TEMP/q2; rm -rf $D; mkdir -p $D
+          python3 app/src/main/cpp/native/tests/make_qcow2.py $D > /dev/null
+          clang -std=gnu11 -O2 -Wall -Iapp/src/main/cpp/port/include app/src/main/cpp/port/tests/test_q2.c \
+            app/src/main/cpp/port/src/qcow2_rw.c -lz -lpthread -o test_q2
+          ./test_q2 $D $D/v2_c12.qcow2 $D/v2_c16.qcow2 $D/v3_c12.qcow2 $D/v3_c16.qcow2
+          for f in $D/overlay1.qcow2 $D/overlay2.qcow2 $D/v3_c12.qcow2 $D/v3_c16.qcow2; do
+            qemu-img check "$f"; rc=$?
+            [ $rc -eq 0 ] || [ $rc -eq 3 ] || { echo "::error::qemu-img check: $f is corrupt ($rc)"; exit 1; }
+          done
+          qemu-img compare -f qcow2 -F raw $D/overlay2.qcow2 $D/overlay2.expected.raw
+          qemu-img compare -f qcow2 -F raw $D/v3_c16.qcow2 $D/v3_c16.qcow2.raw
+          qemu-img compare -f qcow2 -F raw $D/v3_c12.qcow2 $D/v3_c12.qcow2.raw
+          qemu-img info --backing-chain $D/overlay2.qcow2
       - name: test_perf (vCPU thread placement smoke test)
         working-directory: app/src/main/cpp/port
         run: |
