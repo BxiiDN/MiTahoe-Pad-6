@@ -53,7 +53,14 @@ $CC -c "$B/main.c" -o "$B/main.o"
 # Engine code the suites never reach (devices, the VM host) is not built here: the symbols it would define get
 # placeholders (writable data, so a stray call faults at once instead of running something else).
 if ! $CC "${objs[@]}" "$B/br1.o" "$B/br2.o" "$B/main.o" -o "$OUT" -lpthread -lm -lz -ldl -Wl,--error-limit=0 2> "$B/link.err"; then
-  grep -oE "undefined reference to \`[A-Za-z0-9_]+'" "$B/link.err" | sed -E "s/.*\`([A-Za-z0-9_]+)'/\1/" | sort -u > "$B/missing.txt"
+  python3 - "$B/link.err" > "$B/missing.txt" <<'PY'
+import re, sys
+text = open(sys.argv[1], errors="replace").read()
+names = set(re.findall(r"undefined reference to [`\u2018']([A-Za-z0-9_]+)['\u2019]", text))
+names |= set(re.findall(r"undefined symbol: ([A-Za-z0-9_]+)", text))
+print("\n".join(sorted(names)))
+PY
+  if [ ! -s "$B/missing.txt" ]; then tail -40 "$B/link.err"; exit 1; fi
   echo "placeholders for $(wc -l < "$B/missing.txt") symbols the suites do not use:"; tr '\n' ' ' < "$B/missing.txt"; echo
   sed -E 's/.*/__attribute__((aligned(64))) char &[256];/' "$B/missing.txt" > "$B/placeholders.c"
   $CC -c -w "$B/placeholders.c" -o "$B/placeholders.o"
