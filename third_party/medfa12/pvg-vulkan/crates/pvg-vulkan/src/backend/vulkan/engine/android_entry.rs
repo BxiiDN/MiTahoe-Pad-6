@@ -7,7 +7,6 @@
 //! entry; unset, the system loader (`libvulkan.so`, Qualcomm's driver) is used.
 //! SPDX-License-Identifier: GPL-2.0-or-later
 
-use ash::vk;
 
 pub(crate) fn load() -> Result<ash::Entry, String> {
     #[cfg(target_os = "android")]
@@ -41,7 +40,7 @@ unsafe fn load_icd(path: &std::ffi::OsStr) -> Result<ash::Entry, String> {
     // The loader-ICD interface first: an ICD wants to be told the interface version before use.
     let negotiate = dlsym(handle, c"vk_icdNegotiateLoaderICDInterfaceVersion".as_ptr());
     if !negotiate.is_null() {
-        let f: unsafe extern "system" fn(*mut u32) -> vk::Result = std::mem::transmute(negotiate);
+        let f: unsafe extern "system" fn(*mut u32) -> ash::vk::Result = std::mem::transmute(negotiate);
         let mut version: u32 = 5;
         let _ = f(&mut version);
     }
@@ -52,7 +51,7 @@ unsafe fn load_icd(path: &std::ffi::OsStr) -> Result<ash::Entry, String> {
     if gipa.is_null() {
         return Err(format!("{} exports no vkGetInstanceProcAddr", path.to_string_lossy()));
     }
-    let static_fn = vk::StaticFn { get_instance_proc_addr: std::mem::transmute(gipa) };
+    let static_fn = ash::StaticFn { get_instance_proc_addr: std::mem::transmute(gipa) };
     // The library stays loaded for the life of the process, as the engine's does.
     Ok(ash::Entry::from_static_fn(static_fn))
 }

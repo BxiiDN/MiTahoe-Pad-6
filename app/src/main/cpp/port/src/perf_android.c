@@ -76,7 +76,10 @@ static int cores_for(int m, cpu_set_t *set) {
     for (int i = 0; i < ncpus; i++) {
         if (capacity[i] <= 0) continue;
         int little = capacity[i] == lo;
-        if (m == MITAHOE_PERF_POWERSAVE ? little : !little) CPU_SET(i, set), count++;
+        if (m == MITAHOE_PERF_POWERSAVE ? little : !little) {
+            CPU_SET(i, set);
+            count++;
+        }
     }
     return count;
 }
