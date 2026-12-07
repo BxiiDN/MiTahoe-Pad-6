@@ -17,6 +17,8 @@ object NativeBridge {
     @JvmStatic external fun logTail(maxBytes: Int): String
     /** stderr (Henge's log and crash reports) straight into this file; the installer's process uses it. */
     @JvmStatic external fun setStderrFile(path: String)
+    /** Each guest CPU's pc, EL, lr, fp, sp, ELR/ESR/FAR_EL1, off and halted: JSON array (empty when no Mac runs). */
+    @JvmStatic external fun cpuState(): String
 
     // Probes and tests (JSON)
     @JvmStatic external fun hostProbe(): String

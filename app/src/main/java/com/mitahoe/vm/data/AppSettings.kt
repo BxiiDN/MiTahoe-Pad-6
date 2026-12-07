@@ -24,6 +24,11 @@ class AppSettings(private val context: Context) {
         get() = prefs.getString("ramBacking", "auto") ?: "auto"
         set(v) = prefs.edit().putString("ramBacking", v).apply()
 
+    /** Guest RAM follows what is free at each start (2–4 GB) instead of the machine's own figure. */
+    var adaptiveRam: Boolean
+        get() = prefs.getBoolean("adaptiveRam", false)
+        set(v) = prefs.edit().putBoolean("adaptiveRam", v).apply()
+
     var pauseInBackground: Boolean
         get() = prefs.getBoolean("pauseInBackground", true)
         set(v) = prefs.edit().putBoolean("pauseInBackground", v).apply()

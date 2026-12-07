@@ -182,9 +182,24 @@ class VmService : Service() {
 
         fun perfModeCode(mode: String) = when (mode) { "powersave" -> 0; "performance" -> 2; else -> 1 }
 
+        /**
+         * Guest RAM for this start. In memory it is held to what fits now (safeGuestRamMb). When it may live in a file
+         * (Settings: guest RAM "auto" or "file"), Android can write it out instead of ending the process, so up to
+         * 4 GB (and about half the device) is allowed. With "adaptive RAM" on, the size follows what is free now,
+         * 2 to 4 GB, instead of the machine's own figure.
+         */
         fun ramFor(context: Context, vm: VmConfig): Long {
-            val safe = HostLimits.safeGuestRamMb(context, AppSettings(context).jitCacheMb)
-            return minOf(vm.ramMb, safe).toLong()
+            val s = AppSettings(context)
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            val mi = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+            val totalMb = (mi.totalMem shr 20).toInt()
+            val availMb = (mi.availMem shr 20).toInt()
+            val ceiling = minOf(4096, (totalMb / 2 + 512) / 512 * 512)
+            val fileOk = s.ramBacking != "memory"
+            val want = if (s.adaptiveRam) ((availMb - 1536 - s.jitCacheMb + if (fileOk) 1024 else 0) / 512 * 512).coerceIn(2048, ceiling)
+                else vm.ramMb
+            val safe = HostLimits.safeGuestRamMb(context, s.jitCacheMb)
+            return (if (fileOk) minOf(want, ceiling) else minOf(want, safe)).coerceAtLeast(1024).toLong()
         }
 
         /** Starts the install in InstallService's own process and follows its progress file. */
@@ -251,6 +266,11 @@ class VmService : Service() {
                     log.writeText("[start] ${vm.name} · macOS ${vm.macosVersion} · ${vm.cpus} CPUs · GPU driver ${vm.gpuDriver}\n" +
                         "[memory] ${ProcessHealth.memoryLine(context)}\n")
                     NativeBridge.setLogFile(log.path)
+                    // pvg-vulkan's own always-on log (protocol handshake, failed draws, black presents): a fresh one
+                    // per boot, in app storage (its upstream default, /tmp, does not exist on Android).
+                    val gpuLog = gpuLogDir(context)
+                    File(gpuLog, "pvg-vulkan-fail.log").let { f -> if (f.isFile) f.copyTo(File(gpuLog, "pvg-vulkan-fail.prev.log"), true); f.delete() }
+                    android.system.Os.setenv("PVG_VULKAN_LOG_DIR", gpuLog.path, true)
                     val ram = ramFor(context, vm)
                     log.appendText("[ram] ${ProcessHealth.configureRamBacking(context, ram)}\n")
                     val saved = repo.savedState(vm)
@@ -273,15 +293,19 @@ class VmService : Service() {
             monitorJob?.cancel()
             monitorJob = scope.launch {
                 var tick = 0
+                val mon = BootMonitor(context, bootLog(context))
+                bootMonitor = mon
                 while (true) {
                     val st = NativeBridge.vmState()
                     val p = NativeBridge.installProgress()
                     update { it.copy(state = st, installStep = p[0].toInt(), installProgress = p[1]) }
                     if (st == NativeBridge.State.STOPPED || st == NativeBridge.State.IDLE) break
+                    runCatching { mon.tick(paused = st == NativeBridge.State.PAUSED) }
                     if (++tick % 10 == 0) saveBootStats(context, "running") // every 5 s: what the last moments looked like
                     delay(500)
                 }
                 val reason = NativeBridge.vmExitReason()
+                runCatching { bootLog(context).appendText("[stopped] $reason\n") }
                 saveBootStats(context, "stopped: $reason")
                 if (installing) {
                     // host/install.h: step 100 is HV_INSTALL_DONE, 101 HV_INSTALL_FAILED.
@@ -298,10 +322,16 @@ class VmService : Service() {
         fun bootStatsFile(context: Context) = File(context.filesDir, "boot-last-stats.json")
 
         /** The running machine's counters (CPU, GPU pipeline, display, memory), kept for Diagnostics after it stops. */
+        @Volatile private var bootMonitor: BootMonitor? = null
+        fun gpuLogDir(context: Context) = File(context.filesDir, "gpu-logs").apply { mkdirs() }
+
         fun saveBootStats(context: Context, state: String) {
             runCatching {
                 val j = org.json.JSONObject(NativeBridge.vmStats())
                 j.put("vm_state", state).put("at", System.currentTimeMillis()).put("memory", ProcessHealth.memory(context))
+                // The counters while the Mac was still running (a stopped machine's GPU reads as detached), and
+                // the milestones the boot reached.
+                bootMonitor?.let { m -> j.put("last_running", m.lastRunning ?: org.json.JSONObject.NULL).put("milestones", m.milestones()) }
                 val tmp = File(bootStatsFile(context).path + ".tmp")
                 tmp.writeText(j.toString())
                 tmp.renameTo(bootStatsFile(context))

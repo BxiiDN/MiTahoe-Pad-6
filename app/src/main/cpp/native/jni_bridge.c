@@ -60,6 +60,7 @@ static void ring_put(const char *s, size_t n) {
 
 static void *log_pump(void *arg) {
     int fd = (int)(intptr_t)arg;
+    pthread_setname_np(pthread_self(), "log-pump");
     char buf[2048], line[2048];
     size_t ln = 0;
     for (;;) {
@@ -334,6 +335,17 @@ JNIEXPORT jstring JNICALL FN(vmResume)(JNIEnv *env, jclass cls, jstring rom, jst
 
 static int display_describe(char *out, size_t cap);
 
+/* Where each guest CPU is, for the boot watchdog: pc, exception level, the link and frame registers, SP, the last
+   exception taken to EL1 (ELR, ESR, FAR), and whether it is off or halted. A snapshot read without stopping the
+   CPUs (a few instructions old at most), under Henge's API lock. */
+int henge_vm_cpu_snapshot(char *out, size_t cap);
+JNIEXPORT jstring JNICALL FN(cpuState)(JNIEnv *env, jclass cls) {
+    (void)cls;
+    char *s = malloc(4096);
+    henge_vm_cpu_snapshot(s, 4096);
+    return jstr_free(env, s);
+}
+
 JNIEXPORT jstring JNICALL FN(vmStats)(JNIEnv *env, jclass cls) {
     (void)cls;
     MitahoePvgStats g;
@@ -344,12 +356,16 @@ JNIEXPORT jstring JNICALL FN(vmStats)(JNIEnv *env, jclass cls) {
     int n = snprintf(s, 4096,
                      "{\"state\":%d,\"cpus_on\":%d,\"blocks\":%llu,\"guest_el0\":%d,\"gpu\":{\"attached\":%s,\"backend_built\":%s,"
                      "\"submits\":%llu,\"draws\":%llu,\"dispatches\":%llu,\"shaders_compiled\":%llu,\"metal_translated\":%llu,"
-                     "\"gpu_stamps\":%llu,\"device_lost\":%llu,\"gpu_frames\":%llu,\"irqs\":%llu,\"scanout_failures\":%llu},\"hostemu\":{",
+                     "\"gpu_stamps\":%llu,\"device_lost\":%llu,\"gpu_frames\":%llu,\"irqs\":%llu,\"scanout_failures\":%llu,"
+                     "\"driver_mmio\":{\"gfx_reads\":%llu,\"gfx_writes\":%llu,\"iosfc_reads\":%llu,\"iosfc_writes\":%llu,"
+                     "\"first_access_ms\":%llu}},\"hostemu\":{",
                      henge_vm_state(), henge_vm_cpus_on(), (unsigned long long)henge_vm_blocks(), henge_vm_guest_el0(),
                      have_gpu ? "true" : "false", g.backend_built ? "true" : "false", (unsigned long long)g.submits,
                      (unsigned long long)g.draws, (unsigned long long)g.dispatches, (unsigned long long)g.shaders_compiled,
                      (unsigned long long)g.metal_translated, (unsigned long long)g.gpu_stamps, (unsigned long long)g.device_lost,
-                     (unsigned long long)g.gpu_frames, (unsigned long long)g.irqs, (unsigned long long)g.scanout_failures);
+                     (unsigned long long)g.gpu_frames, (unsigned long long)g.irqs, (unsigned long long)g.scanout_failures,
+                     (unsigned long long)g.gfx_reads, (unsigned long long)g.gfx_writes, (unsigned long long)g.iosfc_reads,
+                     (unsigned long long)g.iosfc_writes, (unsigned long long)g.first_access_ms);
     for (int i = 0; i < MITAHOE_FEAT_COUNT; i++)
         n += snprintf(s + n, 4096 - (size_t)n, "%s\"%s\":%llu", i ? "," : "", mitahoe_hostemu_feature_name(i), (unsigned long long)emu[i]);
     /* Unaligned atomics inside 16 bytes the engine performed for the guest (LSE2). */
@@ -593,8 +609,20 @@ static int cpu_present(ANativeWindow *win, const uint8_t *bgra, int w, int h, in
     return ANativeWindow_unlockAndPost(win);
 }
 
+/* A fingerprint of a frame: every 4th row, every word (about a quarter of the pixels, under a millisecond for
+   1920x1200). A progress bar or a line of text changes it; an unchanged boot screen does not. */
+static uint64_t frame_hash(const uint8_t *px, int w, int h, int stride) {
+    uint64_t x = 0x9e3779b97f4a7c15ull ^ (uint64_t)w << 32 ^ (uint64_t)h;
+    for (int y = 0; y < h; y += 4) {
+        const uint64_t *row = (const uint64_t *)(px + (size_t)y * (size_t)stride);
+        for (int i = 0; i < w / 2; i++) x = (x ^ row[i]) * 0x100000001b3ull;
+    }
+    return x;
+}
+
 static void *present_main(void *arg) {
     (void)arg;
+    pthread_setname_np(pthread_self(), "display");
     char err[256] = "", err2[256] = "";
     MtVkPresenter *p = mt_vk_presenter_create(NULL, present_window, 1, err, sizeof err);
     if (p) snprintf(present_path, sizeof present_path, "vulkan (system driver)");
@@ -613,7 +641,8 @@ static void *present_main(void *arg) {
     fprintf(stderr, "mitahoe: display: presenting with %s\n", present_path);
     uint8_t *packed = NULL;
     size_t packed_cap = 0;
-    uint64_t last_gpu = 0;
+    uint64_t last_gpu = 0, last_hash = 0;
+    int shown_once = 0;
     while (atomic_load(&present_run)) {
         uint64_t gpu = henge_vm_gpu_frames();
         if (gpu && gpu == last_gpu) { /* the guest GPU drew nothing new */
@@ -624,6 +653,17 @@ static void *present_main(void *arg) {
             /* the guest GPU's newest scanout once it has drawn; before that iBoot's and the kernel's framebuffer */
             if (henge_vm_boot_display(&px, &w, &h, &stride) == 0 && w > 0 && h > 0) {
                 int ok;
+                if (!gpu) { /* the boot framebuffer: only when it changed (or the window is new) */
+                    uint64_t hsh = frame_hash(px, w, h, stride);
+                    if (shown_once && hsh == last_hash) {
+                        atomic_fetch_add(&present_skipped, 1);
+                        henge_vm_free_display(px);
+                        struct timespec ts = {0, 33 * 1000 * 1000}; /* look again at 30 Hz */
+                        nanosleep(&ts, NULL);
+                        continue;
+                    }
+                    last_hash = hsh;
+                }
                 if (p) {
                     const uint8_t *src = px;
                     if (stride != w * 4) {
@@ -639,6 +679,7 @@ static void *present_main(void *arg) {
                     ok = cpu_present(present_window, px, w, h, stride) == 0;
                 }
                 if (ok) {
+                    shown_once = 1;
                     atomic_fetch_add(&presented, 1);
                     atomic_fetch_add(gpu ? &presented_gpu : &presented_boot, 1);
                     last_gpu = gpu;

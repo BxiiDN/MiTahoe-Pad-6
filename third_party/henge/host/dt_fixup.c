@@ -415,6 +415,9 @@ void hv_dt_fixup_poll(void) {
 
 static void *scan_thread(void *arg) {
     (void)arg;
+#ifdef __ANDROID__
+    pthread_setname_np(pthread_self(), "vm-dtfixup");
+#endif
     while (active) {
         hv_dt_fixup_poll();
         usleep(1000);

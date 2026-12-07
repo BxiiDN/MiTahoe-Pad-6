@@ -140,7 +140,11 @@ class MacScreenActivity : Activity(), SurfaceHolder.Callback {
     override fun onStop() {
         super.onStop()
         val st = VmService.status.value
-        if (AppSettings(this).pauseInBackground && st.runningVmId != null && st.state == NativeBridge.State.RUNNING) {
+        // Not while macOS is still booting: a pause there stops the boot (on the Pad 6 a boot sat paused for as long
+        // as its screen was hidden). Only once the guest GPU has drawn, that is, the desktop or Setup Assistant is up.
+        val booted = runCatching { org.json.JSONObject(NativeBridge.vmStats()).optJSONObject("gpu")?.optLong("gpu_frames") ?: 0L }
+            .getOrDefault(0L) > 0
+        if (AppSettings(this).pauseInBackground && booted && st.runningVmId != null && st.state == NativeBridge.State.RUNNING) {
             VmService.pause(); pausedByUs = true
         }
     }

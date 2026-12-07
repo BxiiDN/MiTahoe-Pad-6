@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.3.7-alpha — 2026-12-08 (dari laporan ketujuh: instalasi Sonoma 14.6.1 selesai di Pad 6)
+Terbukti di Pad 6 (0.3.6): restore macOS Sonoma 14.6.1 selesai (`restore finished: 0`, ±31 menit, 16,5 juta blok);
+boot berikutnya sampai ke jaringan guest (287/310 frame, 42 jawaban DNS); framebuffer boot tampil lewat swapchain Qualcomm
+(28.232 frame). GPU guest belum dipakai (0 draw, 0 scanout).
+
+**Mengapa GPU nol: alat ukur**
+- pvg-vulkan menulis log selalu-aktifnya (handshake protokol, draw gagal, present hitam) ke `/tmp`, yang tidak ada di
+  Android: semuanya hilang. Kini ke `PVG_VULKAN_LOG_DIR` (folder aplikasi), satu file per boot, di Diagnostics dan ekspor.
+- Penghitung MMIO driver GPU macOS (gfx/IOSurface baca/tulis, waktu sentuhan pertama): membedakan "kext GPU tidak pernah
+  sampai ke perangkat" (masalah boot/matching) dari "Vulkan gagal".
+- Penanda boot (milestone) dari penghitung engine: kode guest berjalan, EL0 (user space), frame jaringan, DNS, MMIO GPU,
+  interupsi GPU, submit/draw Metal, scanout WindowServer, frame GPU di Surface. Heartbeat 15 s dengan thread host
+  tersibuk dan memori; watchdog 60 s tanpa kode baru dengan pc/EL/LR/FP/SP/ELR/ESR/FAR tiap CPU guest.
+- Statistik "saat masih berjalan" disimpan terpisah (GPU mesin yang sudah berhenti terbaca terlepas).
+
+**Kematian proses**
+- Crash Java: stack trace ditulis sebelum proses mati (`crash-java.log`); tombstone crash native/ANR dari Android.
+- "EXCESSIVE CPU USAGE": CPU per thread dicatat tiap menit (thread native kini bernama: vcpu0..3, vm-kicker, vm-net,
+  gpu-poll/drain/actions, display, log-pump); loop UI hanya berjalan saat layar terlihat; polling pvg-vulkan turun dari
+  4 ms ke 50 ms setelah 1 s tanpa aktivitas GPU.
+- "Pause saat layar disembunyikan" tidak lagi menghentikan boot: hanya setelah GPU guest menggambar.
+
+**Tampilan**: framebuffer boot yang tidak berubah tidak dikirim ulang (hash baris sampel), dicek 30 Hz.
+
+**RAM**: dengan RAM guest berbasis file, hingga 4 GB (≈ separuh perangkat); "Adaptive guest RAM" 2–4 GB menurut memori
+bebas saat start.
+
+**Henge**: `0x8300ff01` = SMCCC OEM Service "Call UID Query"; jawaban NOT_SUPPORTED (-1) benar untuk mesin tanpa layanan
+OEM, kini dilabeli dan dicatat sekali. `aes2`: sama dengan QEMU (baca 0, tulis diabaikan), dicatat sekali per nilai.
+
+**Katalog**: Apple kini hanya mencantumkan macOS 27.2.1; filter "26." membuat katalog tampak kosong. Semua versi ≥ 14
+yang dicantumkan Apple ditampilkan dengan namanya; Tahoe 26.6.2 tetap dari CDN Apple (daftar bawaan) dan jadi pilihan
+otomatis.
+
 ## 0.3.6-alpha — 2026-12-07 (dari laporan keenam: installer berhenti tanpa kata di "restore image 20%")
 Terbukti di Pad 6 (0.3.5, menurut laporan pengguna): JIT, MMU, SMP, LSE2, exception, code cache lulus; Turnip
 3/3 (terjemahan, render, compute); restore melewati prepare dan sampai di langkah 7 (restore images) 20%.

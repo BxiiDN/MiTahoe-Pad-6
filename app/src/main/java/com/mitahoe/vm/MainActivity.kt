@@ -60,7 +60,13 @@ import com.mitahoe.vm.ui.screens.SettingsScreen
 import com.mitahoe.vm.ui.screens.StorageScreen
 import com.mitahoe.vm.ui.screens.VmListScreen
 
-class MiTahoeApp : Application()
+class MiTahoeApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        // A Java crash's stack trace and which threads use the CPU, kept for Diagnostics (no ADB needed).
+        com.mitahoe.vm.service.HealthLog.install(this)
+    }
+}
 
 enum class Dest(val label: String, val icon: ImageVector) {
     Machines("My Virtual Machines", Icons.Filled.Computer),

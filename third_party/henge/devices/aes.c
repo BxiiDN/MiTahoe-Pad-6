@@ -177,7 +177,14 @@ static uint64_t aes2_read(void *opaque, uint64_t off, unsigned size) {
 static void aes2_write(void *opaque, uint64_t off, uint64_t v, unsigned size) {
     HvAes *a = opaque;
     (void)size;
-    if (a->m->log) fprintf(stderr, "hengevm: aes2: write +%llx = %llx (not modelled)\n", (unsigned long long)off, (unsigned long long)v);
+    /* QEMU's hw/vmapple/aes.c has the same: the second window reads 0 and ignores writes, and macOS boots there.
+       What the values (2, then 4, at +0) select is not known; reported once per value, not modelled. */
+    static uint64_t seen_bits;
+    uint64_t bit = v < 64 ? 1ull << v : 0;
+    if (a->m->log && !(seen_bits & bit)) {
+        seen_bits |= bit;
+        fprintf(stderr, "hengevm: aes2: write +%llx = %llx (ignored, as in QEMU's vmapple AES)\n", (unsigned long long)off, (unsigned long long)v);
+    }
 }
 
 HvAes *hv_aes_create(HvMachine *m, HvGic *gic, uint64_t pa1, uint64_t pa2, int intid) {

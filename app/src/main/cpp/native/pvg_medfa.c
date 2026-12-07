@@ -73,6 +73,9 @@ struct HvPvgLite {
     uint8_t display_page[0x4000]; /* hv_vm_pointer reads the pointer at +0xe00 */
 
     _Atomic uint64_t irqs, scanout_failures;
+    _Atomic uint64_t gfx_reads, gfx_writes, iosfc_reads, iosfc_writes, first_access_ms;
+    uint64_t created_ns;
+    _Atomic uint64_t last_action_ns; /* for the poll thread's back-off */
     void *layer;
 };
 
@@ -263,16 +266,30 @@ static void apply(struct HvPvgLite *p, const PVGVgpuHostAction *a) {
     }
 }
 
-static void deliver(struct HvPvgLite *p) {
-    if (!p->handle) return;
+static int deliver(struct HvPvgLite *p) {
+    if (!p->handle) return 0;
+    int n = 0;
     pthread_mutex_lock(&p->action_mu);
     PVGVgpuHostAction a;
-    while (pvg_vulkan_qemu_device_pop_action(p->handle, &a) == PVG_VULKAN_QEMU_OK) apply(p, &a);
+    while (pvg_vulkan_qemu_device_pop_action(p->handle, &a) == PVG_VULKAN_QEMU_OK) apply(p, &a), n++;
     pthread_mutex_unlock(&p->action_mu);
+    if (n) atomic_store(&p->last_action_ns, mono_ns(NULL));
+    return n;
+}
+
+static void touched(struct HvPvgLite *p) {
+    if (!atomic_load(&p->first_access_ms)) {
+        uint64_t ms = (mono_ns(NULL) - p->created_ns) / 1000000 + 1;
+        uint64_t zero = 0;
+        if (atomic_compare_exchange_strong(&p->first_access_ms, &zero, ms))
+            fprintf(stderr, "mitahoe: gpu: the guest's GPU driver reached the device %.1f s after it was created\n", ms / 1000.0);
+        atomic_store(&p->last_action_ns, mono_ns(NULL));
+    }
 }
 
 static void *drain_main(void *arg) {
     struct HvPvgLite *p = arg;
+    pthread_setname_np(pthread_self(), "gpu-drain");
     for (;;) {
         pthread_mutex_lock(&p->mu);
         while (!p->drain_pending && !p->stopping) pthread_cond_wait(&p->cv, &p->mu);
@@ -288,6 +305,7 @@ static void *drain_main(void *arg) {
 
 static void *action_main(void *arg) {
     struct HvPvgLite *p = arg;
+    pthread_setname_np(pthread_self(), "gpu-actions");
     for (;;) {
         pthread_mutex_lock(&p->mu);
         while (!p->actions_pending && !p->stopping) pthread_cond_wait(&p->cv, &p->mu);
@@ -300,11 +318,16 @@ static void *action_main(void *arg) {
 }
 
 /* Completions and scanouts that arrive without an MMIO access (medfa12 polls from QEMU's main loop). */
+/* Every 4 ms while the GPU is busy (as medfa12's QEMU main loop); after a second with nothing to deliver, every
+   50 ms, so an idle or not-yet-started guest GPU does not wake a core 250 times a second. An MMIO access or an
+   action brings it back to 4 ms at once (the MMIO path delivers by itself in between). */
 static void *poll_main(void *arg) {
     struct HvPvgLite *p = arg;
+    pthread_setname_np(pthread_self(), "gpu-poll");
     while (!__atomic_load_n(&p->stopping, __ATOMIC_ACQUIRE)) {
         if (pvg_vulkan_qemu_device_poll(p->handle) == PVG_VULKAN_QEMU_OK) deliver(p);
-        struct timespec ts = {0, 4 * 1000 * 1000};
+        int idle = mono_ns(NULL) - atomic_load(&p->last_action_ns) > 1000000000ull;
+        struct timespec ts = {0, (idle ? 50 : 4) * 1000 * 1000};
         nanosleep(&ts, NULL);
     }
     return NULL;
@@ -314,6 +337,8 @@ static void *poll_main(void *arg) {
 
 static uint64_t gfx_read(void *opaque, uint64_t off, unsigned size) {
     struct HvPvgLite *p = opaque;
+    atomic_fetch_add(&p->gfx_reads, 1);
+    touched(p);
     uint64_t v = 0;
     if (off >= GFX_WINDOW) return 0;
     if (pvg_vulkan_qemu_gfx_read(p->handle, off, size, &v) != PVG_VULKAN_QEMU_OK) return 0;
@@ -326,12 +351,17 @@ int hv_pvg_lite_in_use(HvPvgLite *p) { return p && atomic_load(&gpu_touched); }
 static void gfx_write(void *opaque, uint64_t off, uint64_t v, unsigned size) {
     atomic_store(&gpu_touched, 1);
     struct HvPvgLite *p = opaque;
+    atomic_fetch_add(&p->gfx_writes, 1);
+    touched(p);
+    atomic_store(&p->last_action_ns, mono_ns(NULL));
     if (off >= GFX_WINDOW) return;
     if (pvg_vulkan_qemu_gfx_write(p->handle, off, v, size) == PVG_VULKAN_QEMU_OK) deliver(p);
 }
 
 static uint64_t iosfc_read(void *opaque, uint64_t off, unsigned size) {
     struct HvPvgLite *p = opaque;
+    atomic_fetch_add(&p->iosfc_reads, 1);
+    touched(p);
     uint64_t v = 0;
     if (pvg_vulkan_qemu_iosfc_read(p->handle, off, size, &v) != PVG_VULKAN_QEMU_OK) return 0;
     return v;
@@ -339,6 +369,9 @@ static uint64_t iosfc_read(void *opaque, uint64_t off, unsigned size) {
 
 static void iosfc_write(void *opaque, uint64_t off, uint64_t v, unsigned size) {
     struct HvPvgLite *p = opaque;
+    atomic_fetch_add(&p->iosfc_writes, 1);
+    touched(p);
+    atomic_store(&p->last_action_ns, mono_ns(NULL));
     if (pvg_vulkan_qemu_iosfc_write(p->handle, off, v, size) == PVG_VULKAN_QEMU_OK) deliver(p);
 }
 
@@ -353,6 +386,8 @@ HvPvgLite *hv_pvg_lite_create(HvMachine *m, HvGic *gic, uint64_t gfx_pa, uint64_
     struct HvPvgLite *p = calloc(1, sizeof *p);
     if (!p) return NULL;
     p->m = m, p->gic = gic, p->gfx_irq = gfx_irq, p->iosfc_irq = iosfc_irq;
+    p->created_ns = mono_ns(NULL);
+    atomic_store(&p->last_action_ns, p->created_ns);
     memset(p->display_page + 0xe00, 0xff, 4);
     pthread_mutex_init(&p->mu, NULL);
     pthread_cond_init(&p->cv, NULL);
@@ -559,5 +594,8 @@ int mitahoe_pvg_stats(MitahoePvgStats *s) {
     s->gpu_frames = atomic_load(&p->frame_seq);
     s->irqs = atomic_load(&p->irqs);
     s->scanout_failures = atomic_load(&p->scanout_failures);
+    s->gfx_reads = atomic_load(&p->gfx_reads), s->gfx_writes = atomic_load(&p->gfx_writes);
+    s->iosfc_reads = atomic_load(&p->iosfc_reads), s->iosfc_writes = atomic_load(&p->iosfc_writes);
+    s->first_access_ms = atomic_load(&p->first_access_ms);
     return 0;
 }

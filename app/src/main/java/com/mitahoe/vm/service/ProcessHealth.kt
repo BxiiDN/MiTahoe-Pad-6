@@ -69,6 +69,10 @@ object ProcessHealth {
         JSONObject().put("process", e.processName).put("pid", e.pid).put("reason", reasonName(e.reason))
             .put("status", e.status).put("importance", e.importance).put("rss_mb", e.rss / 1024).put("pss_mb", e.pss / 1024)
             .put("time", fmt.format(Date(e.timestamp))).put("description", e.description ?: "")
+            .put("trace", if (e.reason == ApplicationExitInfo.REASON_CRASH_NATIVE || e.reason == ApplicationExitInfo.REASON_ANR)
+                // A native crash's tombstone or an ANR's stack traces, as Android kept them (the start: the crashing thread).
+                runCatching { e.traceInputStream?.use { s -> val b = s.readBytes(); String(b, 0, minOf(b.size, 32 * 1024), Charsets.UTF_8) } }.getOrNull() ?: ""
+                else "")
     })
 
     fun memory(context: Context): JSONObject {

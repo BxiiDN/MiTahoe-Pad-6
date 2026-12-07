@@ -366,6 +366,26 @@ int henge_vm_cpus_on(void) {
     pthread_rwlock_unlock(&api_lock);
     return n;
 }
+/* MiTahoe: each guest CPU's pc, EL, lr, fp, sp, last EL1 exception (ELR/ESR/FAR), off and halted, as a JSON array,
+   under the API lock so the machine cannot be released while it is read. */
+int henge_vm_cpu_snapshot(char *out, size_t cap) {
+    int n = snprintf(out, cap, "[");
+    if (lock_running()) {
+        for (int i = 0; i < hv_vm_ncpus() && (size_t)n < cap - 300; i++) {
+            HvCpu *c = hv_vm_cpu(i);
+            n += snprintf(out + n, cap - (size_t)n,
+                          "%s{\"cpu\":%d,\"pc\":\"%llx\",\"el\":%u,\"lr\":\"%llx\",\"fp\":\"%llx\",\"sp\":\"%llx\","
+                          "\"elr_el1\":\"%llx\",\"esr_el1\":\"%llx\",\"far_el1\":\"%llx\",\"off\":%d,\"halted\":%d}",
+                          i ? "," : "", i, (unsigned long long)c->pc, c->el, (unsigned long long)c->x[30],
+                          (unsigned long long)c->x[29], (unsigned long long)c->sp, (unsigned long long)c->elr_el1,
+                          (unsigned long long)c->esr_el1, (unsigned long long)c->far_el1, c->off, (int)atomic_load(&c->halted));
+        }
+        pthread_rwlock_unlock(&api_lock);
+    }
+    n += snprintf(out + n, cap - (size_t)n, "]");
+    return n;
+}
+
 int henge_vm_guest_el0(void) {
     if (!lock_running()) return 0;
     int found = 0;

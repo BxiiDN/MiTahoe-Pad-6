@@ -37,7 +37,17 @@ object Catalog {
         ),
     )
 
-    /** Reads Apple's catalog and returns the macOS 26 (Tahoe) restore images it lists. */
+    /** The marketing name of a macOS version, by its major number. */
+    fun nameOf(version: String): String = when (version.substringBefore('.')) {
+        "14" -> "macOS Sonoma"; "15" -> "macOS Sequoia"; "26" -> "macOS Tahoe"
+        else -> "macOS ${version.substringBefore('.')}"
+    }
+
+    /**
+     * Reads Apple's catalog and returns every macOS restore image it lists for Macs (14 and newer). Apple lists only
+     * the newest release there (in December 2026: 27.2.1), so Tahoe 26 comes from [builtin], whose URLs are Apple's
+     * own CDN; either way Apple's signing server decides at install whether a build may still be installed.
+     */
     fun fetchApple(): List<MacOSRelease> {
         // Through AppleNet: a DNS filter answering 0.0.0.0 for mesu.apple.com no longer hides the catalog.
         val conn = AppleNet.openFollowing(MESU) { it.connectTimeout = 15000; it.readTimeout = 30000 }
@@ -53,11 +63,11 @@ object Catalog {
                 val version = d["ProductVersion"] as? String ?: Regex("UniversalMac_([0-9.]+)_").find(url)?.groupValues?.get(1) ?: return@mapNotNull null
                 val build = d["BuildVersion"] as? String ?: Regex("_([0-9A-Z]+)_Restore").find(url)?.groupValues?.get(1) ?: "?"
                 MacOSRelease(
-                    build = build, name = if (version.startsWith("26")) "macOS Tahoe" else "macOS $version", version = version,
+                    build = build, name = nameOf(version), version = version,
                     url = url, bytes = (d["FirmwareSize"] as? Long) ?: 0L, sha1 = d["FirmwareSHA1"] as? String,
                     note = "Listed by Apple's catalog now (signed).", source = "apple-catalog",
                 )
-            }.filter { it.version.startsWith("26.") }.distinctBy { it.build }
+            }.filter { (it.version.substringBefore('.').toIntOrNull() ?: 0) >= 14 }.distinctBy { it.build }
         }
     }
 

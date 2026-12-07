@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.repeatOnLifecycle
 import com.mitahoe.vm.data.AppSettings
 import com.mitahoe.vm.data.Catalog
 import com.mitahoe.vm.data.HostLimits
@@ -191,7 +192,14 @@ fun GpuScreen() {
     LaunchedEffect(selected) {
         probe = withContext(Dispatchers.IO) { HostLimits.parse(NativeBridge.vulkanProbe(settings.driverPath(selected))) }
     }
-    LaunchedEffect(Unit) { while (true) { stats = HostLimits.parse(NativeBridge.vmStats()); delay(1000) } }
+    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+    // Only while this screen is visible: a loop left running in the background is what Android counts against an
+    // app it then ends for "excessive CPU".
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) { stats = HostLimits.parse(NativeBridge.vmStats()); delay(1000) }
+        }
+    }
     val pick = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -293,7 +301,8 @@ fun PerformanceScreen() {
     var stats by remember { mutableStateOf(JSONObject()) }
     var host by remember { mutableStateOf(JSONObject()) }
     var mips by remember { mutableStateOf(0.0) }
-    LaunchedEffect(Unit) {
+    val perfLifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(perfLifecycle) { perfLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
         var last = readProcStat()
         var lastFrames = NativeBridge.framesPresented()
         var lastBlocks = 0L
@@ -314,7 +323,7 @@ fun PerformanceScreen() {
             lastBlocks = blocks
             host = withContext(Dispatchers.IO) { HostLimits.parse(NativeBridge.hostProbe()) }
         }
-    }
+    } }
     val rt = Runtime.getRuntime()
     val am = context.getSystemService(android.app.ActivityManager::class.java)
     val mi = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
@@ -373,6 +382,11 @@ fun SettingsScreen() {
                 listOf("auto" to "Auto", "file" to "Always a file", "memory" to "Always memory").forEach { (k, label) ->
                     FilterChip(selected = backing == k, onClick = { backing = k; s.ramBacking = k }, label = { Text(label) })
                 }
+            }
+            var adaptive by remember { mutableStateOf(s.adaptiveRam) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(adaptive, { adaptive = it; s.adaptiveRam = it })
+                Text("  Adaptive guest RAM: 2–4 GB, by what is free when the Mac starts (more RAM: a faster macOS)")
             }
             val unrestricted = remember { mutableStateOf(com.mitahoe.vm.service.ProcessHealth.batteryUnrestricted(ctx)) }
             Text(if (unrestricted.value) "Battery: unrestricted. Android will not stop MiTahoe for battery reasons."

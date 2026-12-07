@@ -29,6 +29,10 @@ typedef struct {
     uint64_t gpu_frames;        /* scanouts painted from the guest's GPU output */
     uint64_t irqs;              /* interrupts delivered to the guest driver */
     uint64_t scanout_failures;
+    /* The guest's driver at the device: MMIO accesses to the gfx and IOSurface windows. All zero means macOS's
+       AppleParavirtGPU driver never reached the device (a boot or matching problem, not a Vulkan one). */
+    uint64_t gfx_reads, gfx_writes, iosfc_reads, iosfc_writes;
+    uint64_t first_access_ms;   /* ms after the device was created, 0 if never */
 } MitahoePvgStats;
 int mitahoe_pvg_stats(MitahoePvgStats *s);
 

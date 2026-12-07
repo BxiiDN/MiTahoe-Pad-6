@@ -175,8 +175,22 @@ class DiagnosticsRunner(private val context: Context) {
         val bootStats = if (live) HostLimits.parse(NativeBridge.vmStats())
             else runCatching { JSONObject(VmService.bootStatsFile(context).readText()) }.getOrNull()
         val src = if (live) "the running Mac" else bootStats?.let { "the last boot (${it.optString("vm_state")})" }
-        val gs = bootStats?.optJSONObject("gpu")
-        val ds = bootStats?.optJSONObject("display")
+        // A stopped machine's GPU reads as detached: use the counters from while it ran.
+        val running = if (live) bootStats else bootStats?.optJSONObject("last_running") ?: bootStats
+        val gs = running?.optJSONObject("gpu")
+        val ds = running?.optJSONObject("display")
+        timed("GPU levels", "2a · macOS's GPU driver at the device") {
+            val mm = gs?.optJSONObject("driver_mmio")
+            if (mm == null) Triple(Status.SKIP, "no Mac has run since this version was installed", null)
+            else {
+                val n = mm.optLong("gfx_reads") + mm.optLong("gfx_writes") + mm.optLong("iosfc_reads") + mm.optLong("iosfc_writes")
+                Triple(if (n > 0) Status.PASS else Status.INFO,
+                    if (n > 0) "$src: AppleParavirtGPU reached the device ${"%.1f".format(mm.optLong("first_access_ms") / 1000.0)} s after it was created: " +
+                        "${mm.optLong("gfx_reads")}/${mm.optLong("gfx_writes")} gfx and ${mm.optLong("iosfc_reads")}/${mm.optLong("iosfc_writes")} IOSurface reads/writes"
+                    else "$src: macOS's GPU driver never touched the device. Then the boot did not get as far as the GPU kext, " +
+                        "or the kext did not match: a boot problem, not a Vulkan one", mm)
+            }
+        }
         timed("GPU levels", "2 · Guest Metal execution") {
             if (gs == null) Triple(Status.SKIP, "no Mac has run since this version was installed (level 1, the synthetic test, is above)", null)
             else {
@@ -200,6 +214,46 @@ class DiagnosticsRunner(private val context: Context) {
                 "$src: ${ds.optLong("surface_frames_gpu")} guest-GPU frames and ${ds.optLong("surface_frames_boot")} boot-framebuffer frames " +
                     "shown through ${ds.optString("path")}; ${ds.optLong("unchanged_skipped")} unchanged frames skipped" +
                     ds.optString("error").let { if (it.isNotEmpty()) " · $it" else "" }, ds)
+        }
+
+        timed("Boot", "Milestones") {
+            val ms = bootStats?.optJSONArray("milestones")
+            if (ms == null || ms.length() == 0) Triple(Status.SKIP, "no boot recorded with milestones yet (from 0.3.7)", null)
+            else {
+                val names = (0 until ms.length()).map { ms.getJSONObject(it) }
+                Triple(Status.INFO, "reached: " + names.joinToString(" → ") { "${it.optString("name")} (${"%.0f".format(it.optDouble("s"))} s)" },
+                    JSONObject().put("milestones", ms))
+            }
+        }
+        timed("GPU levels", "pvg-vulkan's own log") {
+            val f = File(VmService.gpuLogDir(context), "pvg-vulkan-fail.log")
+            if (!f.isFile) Triple(Status.SKIP, "pvg-vulkan has written nothing (it writes when the guest's driver talks to it)", null)
+            else {
+                val text = f.readText()
+                val lines = text.lines().filter { it.isNotBlank() }
+                val proto = lines.firstOrNull { it.contains("protocol_version") }
+                Triple(Status.INFO, "${lines.size} lines${proto?.let { " · $it" } ?: ""} · last: ${lines.lastOrNull()?.take(200) ?: ""}",
+                    JSONObject().put("tail", text.takeLast(12000)))
+            }
+        }
+        timed("System", "Java crashes") {
+            val f = com.mitahoe.vm.service.HealthLog.javaCrashFile(context)
+            if (!f.isFile) Triple(Status.PASS, "none recorded (from 0.3.7)", null)
+            else {
+                val text = f.readText()
+                val last = text.substringAfterLast("=== ")
+                Triple(Status.FAIL, last.lines().take(3).joinToString(" · ").take(400), JSONObject().put("log", text.takeLast(20000)))
+            }
+        }
+        timed("System", "Threads using the CPU") {
+            val logs = context.filesDir.listFiles { f -> f.name.startsWith("threads-") }?.toList() ?: emptyList()
+            if (logs.isEmpty()) Triple(Status.SKIP, "nothing sampled yet (a line is written each minute something runs)", null)
+            else {
+                val all = JSONObject()
+                logs.forEach { all.put(it.name.removeSuffix(".log"), it.readText().takeLast(6000)) }
+                val newest = logs.maxBy { it.lastModified() }.readLines().lastOrNull() ?: ""
+                Triple(Status.INFO, "latest (${logs.maxBy { it.lastModified() }.name}): ${newest.take(300)}", all)
+            }
         }
 
         // ---- The last boot's log ----
@@ -241,12 +295,14 @@ class DiagnosticsRunner(private val context: Context) {
             }
             Triple(st, head, JSONObject().put("hosts", org.json.JSONArray(rs.map { it.describe() })))
         }
-        timed("Installer", "Apple's catalog (macOS Tahoe)") {
+        timed("Installer", "Apple's catalog") {
             val list = com.mitahoe.vm.data.Catalog.fetchApple()
             val via = com.mitahoe.vm.data.AppleNet.resolve("mesu.apple.com").let { if (it.blocked) " (through DNS over HTTPS)" else "" }
+            val tahoe = com.mitahoe.vm.data.Catalog.builtin.first { it.version.startsWith("26") }
             Triple(if (list.isNotEmpty()) Status.PASS else Status.FAIL,
-                if (list.isNotEmpty()) "mesu.apple.com$via lists ${list.joinToString { "${it.name} ${it.version} (${it.build})" }}"
-                else "mesu.apple.com$via answered, but lists no macOS 26 restore image",
+                if (list.isNotEmpty()) "mesu.apple.com$via lists ${list.joinToString { "${it.name} ${it.version} (${it.build})" }}; " +
+                    "macOS Tahoe ${tahoe.version} (${tahoe.build}) is offered from Apple's CDN (updates.cdn-apple.com)"
+                else "mesu.apple.com$via answered with no Mac restore image",
                 null)
         }
         timed("Installer", "Free space for an install") {
@@ -346,7 +402,12 @@ class DiagnosticsRunner(private val context: Context) {
                 .put("install_last", tailOf(com.mitahoe.vm.service.InstallService.lastLog(context), 400_000))
                 .put("install_prev", tailOf(File(context.filesDir, "install-prev.log"), 100_000))
                 .put("boot_last", tailOf(VmService.bootLog(context), 400_000))
-                .put("boot_prev", tailOf(File(context.filesDir, "boot-prev.log"), 100_000)))
+                .put("boot_prev", tailOf(File(context.filesDir, "boot-prev.log"), 100_000))
+                .put("pvg_vulkan", tailOf(File(VmService.gpuLogDir(context), "pvg-vulkan-fail.log"), 200_000))
+                .put("pvg_vulkan_prev", tailOf(File(VmService.gpuLogDir(context), "pvg-vulkan-fail.prev.log"), 50_000))
+                .put("java_crashes", tailOf(com.mitahoe.vm.service.HealthLog.javaCrashFile(context), 50_000))
+                .put("threads_main", tailOf(File(context.filesDir, "threads-main.log"), 20_000))
+                .put("threads_installer", tailOf(File(context.filesDir, "threads-installer.log"), 20_000)))
             .put("log", NativeBridge.logTail(200000))
     }
 

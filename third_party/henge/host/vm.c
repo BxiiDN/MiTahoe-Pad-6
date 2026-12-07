@@ -363,6 +363,9 @@ void hv_vm_destroy(void) {
 
 static void *kicker_thread(void *unused) {
     (void)unused;
+#ifdef __ANDROID__
+    pthread_setname_np(pthread_self(), "vm-kicker");
+#endif
     while (!atomic_load(&kicker_stopped)) {
         usleep(1000);
         hv_machine_kick_all(&m);
@@ -422,6 +425,11 @@ void hv_vm_cpu_qos(void) {
 /* CPUs 1 and up: run whenever PSCI CPU_ON starts them; the machine stops with CPU 0. */
 static void *secondary_thread(void *arg) {
     HvCpu *c = arg;
+#ifdef __ANDROID__
+    char tn[16];
+    snprintf(tn, sizeof tn, "vcpu%u", c->index);
+    pthread_setname_np(pthread_self(), tn);
+#endif
     hv_vm_cpu_qos();
     int r = hv_run(c);
     if (!c->halted)
@@ -584,6 +592,9 @@ int hv_vm_continue(void) {
 
 static void *cpu0_thread(void *unused) {
     (void)unused;
+#ifdef __ANDROID__
+    pthread_setname_np(pthread_self(), "vcpu0");
+#endif
     hv_vm_cpu_qos();
     int r = hv_vm_run_cpu0();
     if (atomic_load(&cpus[0].halted) == HV_HALT_SAVE && hv_vm_finish_pause() == 0) return NULL;

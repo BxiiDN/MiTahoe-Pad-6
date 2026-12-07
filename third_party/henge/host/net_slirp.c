@@ -201,6 +201,9 @@ static const SlirpCb callbacks = {
 
 static void *net_thread(void *unused) {
     (void)unused;
+#ifdef __ANDROID__
+    pthread_setname_np(pthread_self(), "vm-net");
+#endif
     while (!atomic_load(&stopping)) {
         uint32_t timeout = 1000;
         int64_t now = now_ms();

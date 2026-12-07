@@ -1,6 +1,7 @@
 #include "exception.h"
 
 #include <sched.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -205,6 +206,15 @@ static uint64_t psci(HvCpu *cpu, uint64_t fn) {
         cpu->x[2] = 0x524f50; /* the values only name keys, and no key is ever used */
         cpu->x[3] = 0x4a4f50;
         return 0;
+    case 0x8300ff01: {
+        /* SMCCC 32-bit fast call, OEN 3 (OEM Service Calls), function 0xFF01: "Call UID Query" for that range.
+           SMCCC: a range with no service answers UNKNOWN (-1), and that is what this machine has, no OEM service.
+           macOS asks it three times during boot and goes on (the install on a Pad 6 completed with this answer). */
+        static _Atomic int said;
+        if (cpu->m->log && !atomic_exchange(&said, 1))
+            fprintf(stderr, "hengevm: OEM service UID query (SMCCC 0x8300ff01) answered NOT_SUPPORTED: no OEM service here\n");
+        return (uint64_t)-1;
+    }
     default:
         if (cpu->m->log) fprintf(stderr, "hengevm: unknown hypervisor call %#llx (x1 %#llx) at el%u\n",
                                  (unsigned long long)fn, (unsigned long long)cpu->x[1], cpu->el);
