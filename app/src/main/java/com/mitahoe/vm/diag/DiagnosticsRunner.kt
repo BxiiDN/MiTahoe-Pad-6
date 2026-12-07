@@ -117,8 +117,11 @@ class DiagnosticsRunner(private val context: Context) {
             else {
                 val text = f.readText()
                 val tail = text.takeLast(6000)
-                val exit = text.lines().lastOrNull { it.startsWith("[exit]") || it.startsWith("[error]") } ?: "(still running or no exit line)"
-                Triple(Status.INFO, exit, JSONObject().put("log_tail", tail).put("bytes", text.length)
+                val lines = text.lines()
+                val crash = lines.firstOrNull { it.startsWith("[crash] signal") || it.startsWith("hengevm: signal") }
+                val exit = lines.lastOrNull { it.startsWith("[exit]") || it.startsWith("[error]") }
+                val st = if (crash != null) Status.FAIL else Status.INFO
+                Triple(st, crash?.let { "the installer's process died: $it" } ?: exit ?: "(still running, or the process ended without an exit line)", JSONObject().put("log_tail", tail).put("bytes", text.length)
                     .put("modified", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", java.util.Locale.US).format(java.util.Date(f.lastModified()))))
             }
         }

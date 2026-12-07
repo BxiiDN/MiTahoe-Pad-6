@@ -23,7 +23,7 @@ cc1() { # file [extra flags...]
 for f in "$H"/core/*.c; do
   if [ "$(basename "$f")" = mmu.c ]; then cc1 "$f" -mgeneral-regs-only; else cc1 "$f"; fi
 done
-for f in mach_compat jit_region_android dispatch_compat posix_compat henge_android_jit hostemu lse2_emu; do cc1 "$S/port/src/$f.c"; done
+for f in mach_compat jit_region_android dispatch_compat posix_compat henge_android_jit hostemu lse2_emu crash_report; do cc1 "$S/port/src/$f.c"; done
 cc1 "$H/host/dt_fixup.c"
 for f in harness.S jit_programs.S mem_programs.S exc_programs.S classify_cases.s operand_cases.s; do
   $CC -c -march=armv8.5-a+sha3+fp16fml+fp16+sb+flagm -I"$S/selftest/gen" "$S/selftest/gen/$f" -o "$B/$f.o"; objs+=("$B/$f.o")

@@ -67,9 +67,9 @@ class InstallService : Service() {
         tmp.renameTo(f)
     }
 
-    /** The engine's log ring of this process, kept in a file so Diagnostics can show the last install. */
+    /** The engine's stderr goes straight into lastLog (setStderrFile); this adds a line to it. */
     private fun saveLog(extra: String = "") {
-        runCatching { lastLog(this).writeText(NativeBridge.logTail(LOG_BYTES) + extra) }
+        if (extra.isNotEmpty()) runCatching { lastLog(this).appendText(extra) }
     }
 
     private fun stats(): JSONObject? = runCatching { JSONObject(NativeBridge.vmStats()) }.getOrNull()
@@ -80,6 +80,8 @@ class InstallService : Service() {
         val vm = repo.get(vmId)
         if (vm == null) { report(vmId, "failed", 101, 0.0, "machine not found"); finish(); return }
         active = true
+        // Everything the engine prints, a crash report included, goes to this file synchronously.
+        NativeBridge.setStderrFile(lastLog(this).path)
         try {
             report(vmId, "starting", 0, 0.0)
             Downloader.validateIpsw(ipsw)?.let { throw IllegalArgumentException(it) }
@@ -90,13 +92,11 @@ class InstallService : Service() {
                 repo.workDir(vm).path, VmService.ramFor(this, vm), vm.cpus)
             if (err != null) throw IllegalStateException(err)
             val started = System.currentTimeMillis()
-            var tick = 0
             var stalled: String? = null
             while (true) {
                 val p = NativeBridge.installProgress()
                 val st = NativeBridge.vmState()
                 report(vmId, "running", p[0].toInt(), p[1], stats = stats())
-                if (++tick % 10 == 0) saveLog()
                 if (st == NativeBridge.State.STOPPED || st == NativeBridge.State.IDLE) break
                 // Step 0 is "detect": the boot ROM has to come up in DFU mode and show itself on the virtual USB
                 // port. That takes seconds; if it has not happened in DETECT_LIMIT_MS the ROM is not running right.
@@ -139,7 +139,6 @@ class InstallService : Service() {
     companion object {
         const val ACTION_CANCEL = "com.mitahoe.vm.CANCEL_INSTALL"
         private const val DETECT_LIMIT_MS = 5 * 60_000L
-        private const val LOG_BYTES = 64 * 1024
         fun progressFile(context: Context, vmId: String) = File(context.filesDir, "install-$vmId.json")
         fun lastLog(context: Context) = File(context.filesDir, "install-last.log")
     }

@@ -15,6 +15,8 @@ object NativeBridge {
     // Logs
     @JvmStatic external fun setLogFile(path: String?)
     @JvmStatic external fun logTail(maxBytes: Int): String
+    /** stderr (Henge's log and crash reports) straight into this file; the installer's process uses it. */
+    @JvmStatic external fun setStderrFile(path: String)
 
     // Probes and tests (JSON)
     @JvmStatic external fun hostProbe(): String

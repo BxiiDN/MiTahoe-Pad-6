@@ -293,7 +293,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: clang
-        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev gdb
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev gdb qemu-user
       - name: Build
         run: tools/build-engine-tests-linux.sh engine-tests
       - name: Run each suite
@@ -301,10 +301,7 @@ jobs:
           lscpu | head -20
           fail=0
           for t in classify operands jit_region jit mem mmu exc lse2 smp dt_fixup; do
-            # exc crashes on this Linux runner (open, docs/KNOWN_ISSUES.md #14): reported, not a build failure.
-            if ! ./engine-tests $t > r-$t.json; then
-              if [ $t = exc ]; then echo "::warning::suite exc crashed on arm64 Linux (known issue #14)"; else fail=1; fi
-            fi
+            ./engine-tests $t > r-$t.json || fail=1
             python3 - "$t" <<'PY'
           import json, sys
           t = sys.argv[1]
@@ -316,9 +313,30 @@ jobs:
           PY
           done
           exit $fail
-      - name: Where exc crashes (backtrace)
+      - name: The same suites on a Snapdragon 870's instruction set (qemu, Cortex-A76 = Armv8.2 + RCpc + dotprod + fp16)
+        # The runner's CPU (Armv9) has every newer instruction; the Pad 6's A77/A55 do not. Under qemu with the
+        # A76 model (the A77's feature set) an instruction the tablet lacks is a SIGILL here too, with its pc and
+        # words (crash_report.c). qemu-user may not notice code rewritten through the JIT's second mapping, so a
+        # result here is a pointer, not a verdict: it does not fail the build.
         if: always()
-        run: timeout 120 gdb -q -batch -ex run -ex bt -ex "info registers pc" -ex "x/6i \$pc-8" --args ./engine-tests exc direct 2>&1 | tail -40 || true
+        continue-on-error: true
+        run: |
+          qemu-aarch64 --version | head -1
+          for t in classify operands jit_region jit mem mmu exc lse2 smp dt_fixup; do
+            timeout 600 qemu-aarch64 -cpu cortex-a76 ./engine-tests $t > q-$t.json 2> q-$t.err || true
+            python3 - "$t" <<'PY'
+          import json, sys
+          t = sys.argv[1]
+          try:
+              r = json.load(open(f"q-{t}.json"))
+          except Exception as e:
+              print(f"{t:10s} no report ({e}); stderr:"); print(open(f"q-{t}.err").read()[-2000:]); sys.exit(0)
+          for s in r["suites"]:
+              print(f"a76 {s['name']:10s} {s['result']:8s} {s['seconds']:.1f} s")
+              if s["result"] != "pass":
+                  print(s["log"][-3000:])
+          PY
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

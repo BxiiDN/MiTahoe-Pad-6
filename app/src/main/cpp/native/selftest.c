@@ -21,6 +21,8 @@
 #include <time.h>
 #include <unistd.h>
 
+void mitahoe_crash_report_install(void);
+
 int mitahoe_test_classify_main(void);
 int mitahoe_test_operands_main(void);
 int mitahoe_test_jit_main(void);
@@ -90,6 +92,7 @@ char *mitahoe_selftest_json(const char *which) {
             dup2(pipefd[1], 1);
             dup2(pipefd[1], 2);
             setvbuf(stdout, NULL, _IONBF, 0);
+            mitahoe_crash_report_install(); /* a SIGILL/SIGSEGV says where (pc, instruction) in the report */
             /* A test keeps a whole HvCpu (megabytes of TLB) on its stack. */
             pthread_attr_t a;
             pthread_attr_init(&a);

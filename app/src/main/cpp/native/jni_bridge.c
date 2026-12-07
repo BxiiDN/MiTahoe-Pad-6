@@ -113,6 +113,24 @@ static jstring jstr_free(JNIEnv *env, char *s) {
 static const char *cstr(JNIEnv *env, jstring s) { return s ? (*env)->GetStringUTFChars(env, s, NULL) : NULL; }
 static void cstr_release(JNIEnv *env, jstring s, const char *c) { if (s && c) (*env)->ReleaseStringUTFChars(env, s, c); }
 
+void mitahoe_crash_report_install(void);
+
+/* The installer's process: stderr straight into a file (no pipe, no thread), so what Henge prints when the
+   machine dies (host/vm.c on_ill: pc, registers, the translated code) is on disk before the process ends.
+   A fatal-signal report is added (crash_report.c). */
+JNIEXPORT void JNICALL FN(setStderrFile)(JNIEnv *env, jclass cls, jstring path) {
+    (void)cls;
+    const char *p = cstr(env, path);
+    int fd = p ? open(p, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600) : -1;
+    cstr_release(env, path, p);
+    if (fd < 0) return;
+    fflush(stderr);
+    setvbuf(stderr, NULL, _IONBF, 0);
+    dup2(fd, 2);
+    close(fd);
+    mitahoe_crash_report_install();
+}
+
 JNIEXPORT void JNICALL FN(setLogFile)(JNIEnv *env, jclass cls, jstring path) {
     (void)cls;
     const char *p = cstr(env, path);
