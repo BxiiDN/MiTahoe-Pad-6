@@ -1463,6 +1463,13 @@ static int translate_msr_inline(Emit *e, uint32_t insn, uint64_t pc) {
 #define COMMPAGE_TIMEBASE_OFFSET 0xfffffc088ull
 #define COMMPAGE_TIMEBASE_TYPE   0xfffffc090ull
 static int translate_counter(Emit *e, uint32_t insn, uint64_t pc, int physical) {
+#ifndef __APPLE__
+    /* MiTahoe: the inline read below takes its timebase from Darwin's commpage, which Linux and Android do not
+       map (reading it was a SIGSEGV at the guest's first counter read, found by the exc suite). The helper reads
+       the counter through mach_absolute_time (port/src/mach_compat.c: the host's 19.2 MHz scaled to 24 MHz). */
+    (void)e, (void)insn, (void)pc, (void)physical;
+    return 0;
+#endif
     static int type = -1;
     if (type < 0) type = *(volatile uint8_t *)(uintptr_t)COMMPAGE_TIMEBASE_TYPE;
     if (type == 0) return 0; /* the kernel's own path: leave it to the helper */
