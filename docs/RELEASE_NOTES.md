@@ -24,7 +24,7 @@
 | Fixture AIR buatan tangan → SPIR-V valid | 5/5 |
 | QCOW2 + snapshot (model + `qemu-img check`/`compare`) | lulus, tanpa error |
 | Emulasi instruksi, FP16 FMA, LSE2 (host), DNS framing, impor QCOW2, mode performa | lulus |
-| Suite engine di arm64 Linux | lihat COMPATIBILITY.md |
+| Suite engine di mesin ARM asli (arm64 Linux): classify, operands, jit_region, jit, mem, mmu, lse2, smp, dt_fixup | 9/10 lulus; `exc` crash (diselidiki) |
 
 ## Signing
 APK ditandatangani dengan kunci rilis bila secret `MITAHOE_KEYSTORE_B64`, `MITAHOE_KEYSTORE_PASSWORD`, `MITAHOE_KEY_ALIAS`,

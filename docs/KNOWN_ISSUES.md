@@ -34,4 +34,6 @@ Belum ada satu pun fitur yang terbukti di perangkat.
     diimplementasikan, tetapi efeknya pada FPS, suhu dan baterai belum diukur.
 13. **APK CI ditandatangani kunci debug sementara** sampai secret kunci rilis diset di repositori (lihat RELEASE_NOTES);
     memperbarui antar-build tanpa kunci itu perlu uninstall.
-14. Shared folder dan clipboard memakai mekanisme Henge (butuh agen di guest); belum diuji.
+14. **Suite `exc` (exception dan system register) crash** di runner arm64 Linux CI; suite lain lulus di sana. Belum diketahui
+    apakah ini lingkungan Linux atau bug engine — Diagnostics di tablet akan menunjukkan hasilnya di Android.
+15. Shared folder dan clipboard memakai mekanisme Henge (butuh agen di guest); belum diuji.

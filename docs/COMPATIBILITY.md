@@ -27,7 +27,8 @@ Tabel ini hanya mencatat apa yang terbukti dan bagaimana.
 | Jaringan (NAT libslirp, DNS lewat resolver Android) | **Terkompilasi**; framing DNS lulus uji host | libslirp 4.9.1 + GLib dibangun CI untuk Android; belum diuji dengan macOS |
 | Audio speaker dan mikrofon (AAudio) | **Terkompilasi** | Probe AAudio ada di Diagnostics; belum diuji dengan macOS |
 | QCOW2 langsung, snapshot copy-on-write | **Lulus CI** | `test_q2` terhadap model + `qemu-img check` (tanpa error) dan `qemu-img compare` (identik) |
-| Uji LSE2 dan SMP level guest | Diimplementasikan; dijalankan di Diagnostics | Juga dijalankan di runner arm64 Linux CI bila job itu hijau |
+| Suite engine di ARM asli (runner GitHub ubuntu-24.04-arm, Linux, bukan Android) | **9 dari 10 lulus** | classify, operands, jit_region, jit, mem, mmu, lse2 (level guest, dua mode), smp (4 CPU guest, tanpa update hilang), dt_fixup lulus; **exc crash** (penyebab belum diketahui; lihat KNOWN_ISSUES) |
+| Bug JIT yang ditemukan uji LSE2 | **Diperbaiki** | Akses acquire/release tak sejajar membuat vCPU berputar selamanya di refill TLB (bug Henge upstream); kini ke helper |
 | Touchscreen, keyboard, mouse | Belum diuji | Diimplementasikan |
 | Suspend/resume, stabilitas 60 menit, persistensi | Belum diuji | — |
 
