@@ -126,7 +126,8 @@ fun VmListScreen(onCreate: () -> Unit, onDownload: () -> Unit) {
                     if (vm.macosVersion.isNotEmpty()) KeyValue("macOS", vm.macosVersion)
                     KeyValue("Disk used on device", bytesText(repo.allocatedBytes(vm)))
                     if (running && status.task == "install") {
-                        Text("Restore step ${status.installStep} · ${(status.installProgress * 100).toInt()}%", color = Muted)
+                        Text("Restore step ${status.installStep} (${installStepName(status.installStep)}) · ${(status.installProgress * 100).toInt()}% · " +
+                            "guest CPUs on ${status.installCpus} · ${status.installBlocks} blocks translated", color = Muted)
                         LinearProgressIndicator(progress = { status.installProgress.toFloat() }, modifier = Modifier.fillMaxWidth())
                     }
                     if (!running && status.exitReason.isNotEmpty() && vm.installed) KeyValue("Last stop", status.exitReason)
@@ -136,7 +137,11 @@ fun VmListScreen(onCreate: () -> Unit, onDownload: () -> Unit) {
                             VmService.start(context, vm)
                             context.startActivity(Intent(context, MacScreenActivity::class.java).putExtra("vm", vm.id))
                         }) { Text(if (repo.savedState(vm).isFile) "Resume" else "Start") }
-                        if (running) {
+                        if (running && status.task == "install") {
+                            // The restore has no screen and runs in its own process: only cancelling applies.
+                            OutlinedButton(onClick = { VmService.cancelInstall(context) }) { Text("Cancel install") }
+                        }
+                        if (running && status.task != "install") {
                             Button(onClick = { context.startActivity(Intent(context, MacScreenActivity::class.java).putExtra("vm", vm.id)) }) { Text("Open screen") }
                             OutlinedButton(onClick = { VmService.stop() }) { Text("Stop") }
                             OutlinedButton(onClick = { VmService.restart(context, vm) }) { Text("Restart") }
@@ -466,4 +471,10 @@ fun SnapshotDialog(vm: VmConfig, repo: VmRepository, onClose: () -> Unit) {
             dismissButton = { TextButton(onClick = { confirmRevert = null }) { Text("Cancel") } },
         )
     }
+}
+
+/** idevicerestore's RESTORE_STEP_* and host/install.h. */
+private fun installStepName(step: Int) = when (step) {
+    0 -> "waiting for the Mac in DFU mode"; 1 -> "preparing"; 2 -> "copying the system"; 3 -> "verifying"
+    4 -> "firmware"; 100 -> "done"; 101 -> "failed"; else -> "step $step"
 }

@@ -13,4 +13,26 @@
 #define _hv_tlb_refill hv_tlb_refill
 #define _hv_xjump_thunk hv_xjump_thunk
 #include "../../../../../../third_party/henge/host/enter.S"
+// Typed as functions and hidden. Untyped (NOTYPE) global symbols stay preemptible even with
+// -Bsymbolic-functions, so calls to them went through the PLT, whose stub overwrites x16/x17 before
+// hv_helper_entry saves them: the guest's x16/x17 came back as a GOT address and a code address
+// (suites mem, exc via FPCR, lse2 on the Pad 6). Hidden symbols are bound inside libmitahoe.so.
+.type hv_enter, %function
+.hidden hv_enter
+.type hv_exit, %function
+.hidden hv_exit
+.type hv_helper_entry, %function
+.hidden hv_helper_entry
+.type hv_helper_thunk, %function
+.hidden hv_helper_thunk
+.type hv_chain_thunk, %function
+.hidden hv_chain_thunk
+.type hv_ijc_thunk, %function
+.hidden hv_ijc_thunk
+.type hv_xjump_thunk, %function
+.hidden hv_xjump_thunk
+.type hv_fp_enter, %function
+.hidden hv_fp_enter
+.type hv_fp_leave, %function
+.hidden hv_fp_leave
 .section .note.GNU-stack,"",%progbits

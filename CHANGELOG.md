@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.2-alpha — 2026-12-07 (dari laporan Diagnostics kedua di Xiaomi Pad 6)
+- **JIT, x16/x17 (akar masalah suite `mem`, `exc`, `lse2`)**: simbol assembly `hv_enter`, `hv_helper_entry`,
+  `hv_fp_enter`, `hv_fp_leave` (dan thunk lainnya) tidak bertipe fungsi, sehingga `-Bsymbolic-functions` tidak berlaku
+  dan panggilannya tetap lewat PLT. Stub PLT menimpa x16 (alamat slot GOT) dan x17 (alamat `hv_helper_entry`) sebelum
+  helper menyimpannya. Dibuktikan dari alamat di laporan: FAR/x16 = `.got.plt+0x130` (slot `hv_helper_entry`),
+  x17 = `hv_helper_entry`. Kini bertipe fungsi dan `hidden`, lib di-link dengan `-Bsymbolic`, dan CI gagal bila
+  masih ada panggilan internal lewat PLT.
+- **Instalasi**: tombol Open screen/Pause/Suspend/Restart tidak lagi muncul saat instalasi (restore berjalan di proses
+  terpisah, sehingga tombol itu memberi "No Mac is running"); diganti **Cancel install** yang menghentikan proses
+  installer. Status menampilkan nama langkah, CPU guest aktif, dan jumlah blok terjemahan. Bila boot ROM tidak masuk
+  mode DFU dalam 5 menit, instalasi dihentikan dengan pesan jelas.
+- **Diagnostics**: item baru "Installer › Last install" berisi ekor log engine dari proses installer. Uji GPU tidak lagi
+  dilewati hanya karena instalasi berjalan.
+
 ## 0.3.1-alpha — 2026-12-07 (perbaikan dari laporan Diagnostics pertama di Xiaomi Pad 6)
 - **JIT, x16/x17**: panggilan dari thunk JIT ke kode engine lewat stub PLT di Android menimpa x16/x17 guest (suite `mem`).
   `libmitahoe.so` kini di-link dengan `-Bsymbolic-functions`.

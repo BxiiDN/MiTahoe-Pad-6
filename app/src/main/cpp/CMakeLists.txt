@@ -196,4 +196,4 @@ target_link_libraries(mitahoe PRIVATE aaudio pvg_vulkan zip lzfse mbedtls_all bl
 # Calls inside the library bind to it directly: no PLT stub between the JIT's assembly thunks and the engine's C code.
 # A PLT stub uses x16/x17 (AAPCS IP0/IP1), which Henge's thunks expect to survive (a direct call on Darwin and in a
 # static executable); the tablet's mem suite showed guest x16/x17 coming back as a GOT slot and a function address.
-target_link_options(mitahoe PRIVATE -Wl,--no-undefined -Wl,-z,max-page-size=16384 -Wl,-Bsymbolic-functions)
+target_link_options(mitahoe PRIVATE -Wl,--no-undefined -Wl,-z,max-page-size=16384 -Wl,-Bsymbolic)

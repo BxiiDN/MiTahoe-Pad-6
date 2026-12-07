@@ -39,6 +39,9 @@ data class EngineStatus(
     val download: DownloadProgress = DownloadProgress(),
     val downloadBuild: String? = null,
     val installStep: Int = 0,
+    /** Guest CPUs on and blocks translated in the installer's process (its own engine). */
+    val installCpus: Int = 0,
+    val installBlocks: Long = 0,
     val installProgress: Double = 0.0,
     val error: String? = null,
     val exitReason: String = "",
@@ -197,7 +200,9 @@ class VmService : Service() {
                     val j = runCatching { org.json.JSONObject(progress.readText()) }.getOrNull()
                     if (j != null) {
                         last = maxOf(last, j.optLong("at"))
+                        val js = j.optJSONObject("stats")
                         update { it.copy(installStep = j.optInt("step"), installProgress = j.optDouble("progress"),
+                            installCpus = js?.optInt("cpus_on") ?: 0, installBlocks = js?.optLong("blocks") ?: 0L,
                             state = if (j.optString("state") == "running") NativeBridge.State.RUNNING else it.state) }
                         when (j.optString("state")) {
                             "done" -> { update { it.copy(task = "", runningVmId = null, exitReason = "macOS installed") }; break }
@@ -261,6 +266,12 @@ class VmService : Service() {
         }
 
         fun stop() { scope.launch { NativeBridge.vmStop() } }
+
+        /** The restore runs in InstallService's process; the cancel has to reach that process. */
+        fun cancelInstall(context: Context) {
+            val id = status.value.runningVmId
+            context.startService(Intent(context, InstallService::class.java).setAction(InstallService.ACTION_CANCEL).putExtra("vm", id))
+        }
 
         fun suspend(context: Context, vm: VmConfig) {
             scope.launch {

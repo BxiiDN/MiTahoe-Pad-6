@@ -1,6 +1,6 @@
 # Masalah yang diketahui
 
-Terakhir diperbarui: 2026-12-07 · versi 0.3.1-alpha
+Terakhir diperbarui: 2026-12-07 · versi 0.3.2-alpha
 
 Status memakai empat tingkat: **diimplementasikan** (kode ada), **terkompilasi** (masuk APK), **lulus CI** (diuji otomatis di
 GitHub Actions: x86_64, arm64 Linux, atau Vulkan perangkat lunak lavapipe), **terbukti di perangkat** (Xiaomi Pad 6).

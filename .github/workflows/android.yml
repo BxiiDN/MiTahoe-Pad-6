@@ -416,6 +416,10 @@ jobs:
             $NM -D --defined-only $SO | grep -q " Java_com_mitahoe_vm_engine_NativeBridge_${f}$" || { echo "missing JNI: $f"; exit 1; }
           done
           echo "JNI functions: $($NM -D --defined-only $SO | grep -c Java_com_mitahoe)"
+          # No call inside libmitahoe.so may go through the PLT: its stub overwrites x16/x17, which the JIT keeps
+          # as guest registers across helper calls (seen on the Pad 6 in 0.3.0/0.3.1).
+          SELF=$($RE -rW $SO | awk '/JUMP_SLOT/ && $4 !~ /^0+$/')
+          if [ -n "$SELF" ]; then echo "$SELF"; echo "::error::calls inside libmitahoe.so go through the PLT"; exit 1; fi
           # The GPU device and translator are linked in, not just declared.
           for s in pvg_vulkan_qemu_device_create pvg_vulkan_mitahoe_counters hv_pvg_lite_create slirp_new hv_dns_proxy_take hv_audio_attach; do
             $NM --defined-only $SO 2>/dev/null | grep -q " $s$" || $NM -D --defined-only $SO | grep -q " $s$" || { echo "missing $s"; exit 1; }

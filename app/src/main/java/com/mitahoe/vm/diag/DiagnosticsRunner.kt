@@ -44,7 +44,8 @@ class DiagnosticsRunner(private val context: Context) {
             val r = try { block() } catch (e: Throwable) { Triple(Status.FAIL, "${e.javaClass.simpleName}: ${e.message}", null) }
             add(Result(area, name, r.first, r.second, (System.nanoTime() - t0) / 1e9, r.third))
         }
-        val vmRunning = VmService.status.value.runningVmId != null
+        // Only a Mac booted in this process shares the GPU; an install runs in its own process without one.
+        val vmRunning = VmService.status.value.runningVmId != null && VmService.status.value.task != "install"
 
         // ---- Host ----
         timed("Host", "Device and CPU") {
@@ -106,6 +107,19 @@ class DiagnosticsRunner(private val context: Context) {
                         (o?.optString("error")?.takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: "")
                 }
                 Triple(if (passed == of) Status.PASS else Status.FAIL, "$passed/$of: $parts${r.optString("error").takeIf { it.isNotEmpty() }?.let { " — $it" } ?: ""}", r)
+            }
+        }
+
+        // ---- The last install's engine log (written by InstallService's process) ----
+        timed("Installer", "Last install") {
+            val f = com.mitahoe.vm.service.InstallService.lastLog(context)
+            if (!f.isFile) Triple(Status.SKIP, "no install has run yet", null)
+            else {
+                val text = f.readText()
+                val tail = text.takeLast(6000)
+                val exit = text.lines().lastOrNull { it.startsWith("[exit]") || it.startsWith("[error]") } ?: "(still running or no exit line)"
+                Triple(Status.INFO, exit, JSONObject().put("log_tail", tail).put("bytes", text.length)
+                    .put("modified", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", java.util.Locale.US).format(java.util.Date(f.lastModified()))))
             }
         }
 
