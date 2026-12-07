@@ -42,6 +42,13 @@ extern "C" {
 #include "idevicerestore.h"
 #include "log.h"
 
+/* HengeVM/MiTahoe: on a host that translates the guest's code (the Android JIT) the virtual Mac takes many
+   times longer to change mode (iBEC, the restore ramdisk, restored) than a real one. Every wait for a device
+   event is scaled by HV_INSTALL_TIMEOUT_SCALE (default 1); these waits end as soon as the event comes, so a
+   longer limit only delays a failure, never a success. */
+unsigned int hv_restore_timeout_scale(void);
+#define cond_wait_timeout(c, m, ms) cond_wait_timeout((c), (m), (unsigned int)(ms) * hv_restore_timeout_scale())
+
 #define _MODE_UNKNOWN         0
 #define _MODE_WTF             1
 #define _MODE_DFU             2

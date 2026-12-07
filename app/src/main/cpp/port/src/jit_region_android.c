@@ -157,7 +157,9 @@ void hv_jit_finish_branch(HvJitRegion *region, uint32_t *word) {
     } else {
         __asm__ volatile("dsb ish" ::: "memory");
     }
-    if (!ctr_dic) __asm__ volatile("ic ivau, %0" ::"r"((uintptr_t)word & ~(uintptr_t)(iline - 1)) : "memory");
+    /* The invalidate completes before this thread goes on (it may run the word next): 1 in 2001 patches ran the
+       old branch on the Pad 6 without the barrier (code_cache suite). */
+    if (!ctr_dic) __asm__ volatile("ic ivau, %0\n\tdsb ish" ::"r"((uintptr_t)word & ~(uintptr_t)(iline - 1)) : "memory");
 #else
     (void)region; (void)word;
 #endif

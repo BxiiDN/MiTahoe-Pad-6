@@ -38,6 +38,7 @@
 #include "ipsw.h"
 #include "restore.h"
 #include "recovery.h"
+#include "common.h"
 
 static int recovery_progress_callback(irecv_client_t client, const irecv_event_t* event)
 {

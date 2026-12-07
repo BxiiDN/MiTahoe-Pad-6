@@ -127,6 +127,11 @@ static void map_page(uint64_t va, uint64_t pa) {
 }
 
 static void map_range(uint64_t va, uint64_t pa, uint64_t size) {
+    /* MiTahoe: whole 16 KB pages. The programs' text need not start on one (in libmitahoe.so it does not), and
+       without this the last page went unmapped: dczva, pageend and groups, the last programs, took an
+       instruction abort with the MMU on (on the Pad 6, not on Linux, where the text happened to fit). */
+    uint64_t lead = va & 0x3fff;
+    va -= lead, pa -= lead, size += lead;
     for (uint64_t off = 0; off < size; off += 16384) map_page(va + off, pa + off);
 }
 

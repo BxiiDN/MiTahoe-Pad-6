@@ -969,3 +969,13 @@ const char* path_get_basename(const char* path)
 	return p ? p + 1 : path;
 #endif
 }
+
+unsigned int hv_restore_timeout_scale(void) {
+    static unsigned int scale;
+    if (!scale) {
+        const char *v = getenv("HV_INSTALL_TIMEOUT_SCALE");
+        unsigned long n = v ? strtoul(v, NULL, 10) : 1;
+        scale = n >= 1 && n <= 100 ? (unsigned int)n : 1;
+    }
+    return scale;
+}

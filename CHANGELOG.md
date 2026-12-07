@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.5-alpha — 2026-12-07 (dari laporan Diagnostics kelima: boot ROM berjalan, restore dimulai)
+- Terbukti di Pad 6 (0.3.4): boot ROM berjalan (516.257 blok), Mac virtual masuk DFU, idevicerestore mengirim iBSS/iBEC,
+  TSS Apple dijawab, ramdisk restore boot (xHCI, trackpad, AES). Restore berhenti di langkah 1 (prepare, 70%).
+- **Batas waktu restore**: setelah kernelcache dikirim, idevicerestore menunggu Mac virtual lepas dari recovery hanya 30 s.
+  Di JIT tablet itu terjadi sekitar satu menit kemudian (usbmuxd menemukannya dalam mode restore setelah idevicerestore
+  menyerah, -2). Semua penantian peristiwa perangkat, percobaan sambung ulang restored dan ASR kini dikali
+  `HV_INSTALL_TIMEOUT_SCALE` (10 di Android). Penantian berakhir begitu peristiwanya datang.
+- **Log installer lengkap**: stdout proses installer (log idevicerestore dan usbmuxd) juga masuk `install-last.log`.
+- **Code cache**: `hv_jit_finish_branch` kini menunggu invalidasi I-cache selesai (`dsb ish`); suite `code_cache`
+  mendapati 1 dari 2001 tambalan cabang menjalankan cabang lama.
+- **Suite `mem`** (dczva, pageend, groups dengan MMU aktif): halaman terakhir teks program tidak dipetakan karena awalnya
+  tidak sejajar 16 KB di `libmitahoe.so`. Pemetaan kini dibulatkan ke halaman utuh.
+
 ## 0.3.4-alpha — 2026-12-07 (dari laporan Diagnostics keempat: laporan crash installer pertama)
 - **Installer mati di blok pertama boot ROM (SIGILL pada instruksi yang sah)**: code cache mesin sungguhan dibuat
   lewat `hv_jit_region_attach`, yang tidak pernah membaca CTR_EL0. IDC/DIC tetap -1 (dibaca "true"), sehingga tidak

@@ -72,6 +72,12 @@ static void *restore_thread(void *arg) {
 int hv_install_start(HvVirtioUsb *usb, const char *ipsw, const char *workdir, uint64_t ecid, HvInstallProgress cb,
                      void *user) {
     if (!usb) return -1;
+#ifdef __ANDROID__
+    /* MiTahoe: the virtual Mac runs translated; its mode changes (iBEC, restore ramdisk, restored) take several
+       times longer than on Apple silicon. idevicerestore waited 30 s for the restore ramdisk; on the Pad 6 it
+       came up about a minute later. See idevicerestore/src/common.h. */
+    setenv("HV_INSTALL_TIMEOUT_SCALE", "10", 0);
+#endif
     snprintf(g_ipsw, sizeof g_ipsw, "%s", ipsw);
     snprintf(g_cache, sizeof g_cache, "%s", workdir);
     /* A private usbmuxd on loopback; the restore tools find it through this. */

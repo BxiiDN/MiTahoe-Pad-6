@@ -897,7 +897,7 @@ static int restore_handle_baseband_updater_output_data(struct idevicerestore_cli
 	plist_get_uint_val(node, &u64val);
 	uint16_t data_port = (uint16_t)u64val;
 
-	int attempts = 10;
+	int attempts = 10 * (int)hv_restore_timeout_scale(); /* HengeVM: a translated guest is slower */
 	idevice_connection_t connection = NULL;
 	idevice_error_t device_error = IDEVICE_E_SUCCESS;
 
@@ -4054,7 +4054,7 @@ static int restore_send_bootability_bundle_data(struct idevicerestore_client_t* 
 	plist_get_uint_val(node, &u64val);
 	uint16_t data_port = (uint16_t)u64val;
 
-	int attempts = 10;
+	int attempts = 10 * (int)hv_restore_timeout_scale(); /* HengeVM: a translated guest is slower */
 	idevice_connection_t connection = NULL;
 	idevice_error_t device_error = IDEVICE_E_SUCCESS;
 
@@ -5358,7 +5358,7 @@ static int restore_wait_for_reconnect(struct idevicerestore_client_t* client)
 		idevice_free(client->restore->device);
 		client->restore->device = NULL;
 	}
-	for (i = 0; i < 10; i++) {
+	for (i = 0; i < 10 * (int)hv_restore_timeout_scale(); i++) {
 		sleep(1);
 		if (restore_open_with_timeout(client) == 0) {
 			logger(LL_INFO, "Device reappeared, reconnected to restored\n");

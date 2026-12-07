@@ -125,8 +125,11 @@ JNIEXPORT void JNICALL FN(setStderrFile)(JNIEnv *env, jclass cls, jstring path) 
     cstr_release(env, path, p);
     if (fd < 0) return;
     fflush(stderr);
+    fflush(stdout);
     setvbuf(stderr, NULL, _IONBF, 0);
+    setvbuf(stdout, NULL, _IOLBF, 0);
     dup2(fd, 2);
+    dup2(fd, 1); /* idevicerestore and usbmuxd log to stdout */
     close(fd);
     mitahoe_crash_report_install();
 }

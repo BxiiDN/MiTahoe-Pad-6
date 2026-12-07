@@ -13,8 +13,8 @@ android {
         applicationId = "com.mitahoe.vm"
         minSdk = 29
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.3.4-alpha"
+        versionCode = 8
+        versionName = "0.3.5-alpha"
         ndk { abiFilters += listOf("arm64-v8a") }
         externalNativeBuild {
             cmake {
