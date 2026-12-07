@@ -21,6 +21,20 @@ static const TestProgram programs[] = {
     TEST_PROGRAM(stolen),  TEST_PROGRAM(pcrel),  TEST_PROGRAM(long_block), TEST_PROGRAM(pstate_bits),
 };
 
+/* MiTahoe: programs whose native reference needs a feature the host CPU lacks run against a model instead. */
+#if defined(__linux__) && defined(__aarch64__)
+#include <sys/auxv.h>
+#endif
+#define DIT_PROGRAM 9 /* index of pstate_bits in programs[] */
+static int host_runs(const TestProgram *p) {
+    if (strcmp(p->name, "pstate_bits") != 0) return 1;
+#if defined(__linux__) && defined(__aarch64__)
+    return (getauxval(AT_HWCAP) & (1ul << 24)) != 0; /* HWCAP_DIT */
+#else
+    return 1;
+#endif
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     static HvMachine m;
@@ -41,6 +55,7 @@ int main(void) {
     size_t count = sizeof programs / sizeof programs[0];
     for (size_t i = 0; i < count; i++) {
         const TestProgram *p = &programs[i];
+        if (!host_runs(p)) { printf("%-12s       : skipped natively (this CPU has no DIT); JIT checked below\n", p->name); continue; }
         /* Two seeds per program: one with flags clear, one with NZCV set going in. */
         for (int variant = 0; variant < 2; variant++) {
             static HvCpu init, native, jit;
@@ -53,6 +68,25 @@ int main(void) {
             printf("%-12s seed %d: %s\n", p->name, variant, bad ? "FAIL" : "ok");
             failed += bad != 0;
         }
+    }
+    /* MiTahoe: DIT (PSTATE bit 24) checked against a model where the CPU cannot run it (Cortex-A77/A55). */
+    if (!host_runs(&programs[DIT_PROGRAM])) {
+        static HvCpu init, jit;
+        memset(&init, 0, sizeof init);
+        seed_cpu(&init, 77, sp);
+        int bad = run_jit(&m, &programs[DIT_PROGRAM], &init, &jit, NULL);
+        HvCpu want = init;
+        uint64_t bit = 1ull << 24;
+        want.x[1] = 0x1000000;
+        want.x[2] = bit;
+        want.x[3] = 0;
+        want.x[7] = init.x[6] & bit;
+        want.x[4] = want.x[7] | 1;
+        want.x[5] = want.x[4] & bit;
+        want.nzcv = jit.nzcv; /* flags untouched; the native seeds compare them elsewhere */
+        if (!bad) bad = compare_cpus("pstate_bits", &want, &jit);
+        printf("%-12s model : %s\n", "pstate_bits", bad ? "FAIL" : "ok");
+        failed += bad != 0;
     }
     /* PAC: compare against the inputs, with canonical pointers in the registers. */
     {
@@ -80,6 +114,7 @@ int main(void) {
         hv_machine_add_ram(&small, (uint64_t)(uintptr_t)stack, 65536, stack, 0);
         for (size_t i = 0; i < count; i++) {
             static HvCpu init, native, jit;
+            if (!host_runs(&programs[i])) continue;
             memset(&init, 0, sizeof init);
             seed_cpu(&init, i * 2 + 1, sp);
             run_native(&programs[i], &init, &native, NULL);

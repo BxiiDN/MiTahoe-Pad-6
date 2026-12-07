@@ -1020,7 +1020,11 @@ pub fn validate(words: &[u32]) -> SpirvValidation {
             // as a rejected module, and the two must not be confused: one is a
             // module that would take the process down, the other is a laptop
             // without SPIRV-Tools installed.
-            if why.contains("No such file") || why.contains("spawn") || why.contains("not found") {
+            // MiTahoe: on Android a missing tool can also read "Permission denied" (an exec refused along PATH);
+            // any "cannot run" (the NO_VERDICT spawn failure) is the validator being absent, not a verdict.
+            if why.contains("No such file") || why.contains("spawn") || why.contains("not found")
+                || why.contains("cannot run") || why.contains("Permission denied")
+            {
                 if crate::observe::first_sight("spirv_val_absent", 0) {
                     crate::observe::fail(format!(
                         "spirv_validate reason=validator_unavailable detail={}",

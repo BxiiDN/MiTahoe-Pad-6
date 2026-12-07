@@ -511,13 +511,15 @@ JNIEXPORT void JNICALL FN(shareFolder)(JNIEnv *env, jclass cls, jstring folder, 
    MITAHOE_VK_ICD          the Vulkan driver to load (empty: the system's libvulkan.so)
    METAL2VULKAN_LLVM_DIS   the AIR bitcode disassembler (packaged as libllvmdis.so)
    TMPDIR                  where the translator writes intermediates (Android's default is not writable) */
-JNIEXPORT void JNICALL FN(setGpuEnv)(JNIEnv *env, jclass cls, jstring icd, jstring llvm_dis, jstring tmp) {
+JNIEXPORT void JNICALL FN(setGpuEnv)(JNIEnv *env, jclass cls, jstring icd, jstring llvm_dis, jstring spirv_val, jstring tmp) {
     (void)cls;
-    const char *i = cstr(env, icd), *l = cstr(env, llvm_dis), *t = cstr(env, tmp);
+    const char *i = cstr(env, icd), *l = cstr(env, llvm_dis), *v = cstr(env, spirv_val), *t = cstr(env, tmp);
     if (i && *i) setenv("MITAHOE_VK_ICD", i, 1); else unsetenv("MITAHOE_VK_ICD");
     if (l && *l) setenv("METAL2VULKAN_LLVM_DIS", l, 1);
+    /* The bundled validator: every SPIR-V module is checked before a driver sees it. */
+    if (v && *v) setenv("METAL2VULKAN_SPIRV_VAL", v, 1);
     if (t && *t) setenv("TMPDIR", t, 1);
-    cstr_release(env, icd, i), cstr_release(env, llvm_dis, l), cstr_release(env, tmp, t);
+    cstr_release(env, icd, i), cstr_release(env, llvm_dis, l), cstr_release(env, spirv_val, v), cstr_release(env, tmp, t);
 }
 
 /* ---- Display: a Vulkan swapchain on the app's Surface ------------------------ */

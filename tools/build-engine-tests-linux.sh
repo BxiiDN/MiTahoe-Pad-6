@@ -45,7 +45,10 @@ cat > "$B/main.c" <<'MAIN'
 #include <stdint.h>
 char *mitahoe_selftest_json(const char *which);
 size_t pvg_vulkan_mitahoe_gpu_selftest(uint8_t *out, size_t cap) { (void)out; (void)cap; return 0; } /* no GPU here */
+int mitahoe_test_exc_main(void);
 int main(int argc, char **argv) {
+    /* "exc direct": the suite in this process, for a debugger's backtrace. */
+    if (argc > 2 && !strcmp(argv[2], "direct") && !strcmp(argv[1], "exc")) return mitahoe_test_exc_main();
     char *r = mitahoe_selftest_json(argc > 1 ? argv[1] : "all");
     puts(r);
     return strstr(r, "\"result\":\"pass\"") && !strstr(r, "\"result\":\"fail\"") && !strstr(r, "\"result\":\"crashed\"") &&

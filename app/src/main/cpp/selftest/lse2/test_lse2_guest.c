@@ -23,6 +23,25 @@ static int failures;
 
 static uint64_t ld(const uint8_t *p, int n) { uint64_t v = 0; memcpy(&v, p, n); return v; }
 
+/* A vector table in the data buffer whose synchronous-exception entry (VBAR + 0x200) jumps to the program's end:
+   a fault stops the run there with ESR/FAR/ELR still those of the fault itself, so the report can name it. */
+static uint64_t stop_at;
+static void trap_to_end(HvCpu *cpu) {
+    static const uint32_t tramp[] = {0x58000050u /* ldr x16, #8 */, 0xd61f0200u /* br x16 */};
+    uint8_t *v = data + 0x800;
+    memcpy(v + 0x200, tramp, sizeof tramp);
+    memcpy(v + 0x208, &stop_at, 8);
+    cpu->vbar_el1 = (uint64_t)(uintptr_t)v;
+}
+static int faulted(const char *what, const HvCpu *c) {
+    if (!c->esr_el1) return 0;
+    uint32_t insn = 0;
+    if (c->elr_el1) memcpy(&insn, (const void *)(uintptr_t)c->elr_el1, 4);
+    printf("  %s: exception ESR %llx (EC %#llx) FAR %llx at ELR %llx (insn %08x)\n", what, (unsigned long long)c->esr_el1,
+           (unsigned long long)(c->esr_el1 >> 26), (unsigned long long)c->far_el1, (unsigned long long)c->elr_el1, insn);
+    return 1;
+}
+
 static void fill(void) { for (int i = 0; i < DATA_SIZE; i++) data[i] = (uint8_t)(i * 37 + 11); }
 
 int main(void) {
@@ -47,7 +66,9 @@ int main(void) {
         seed_cpu(&init, 7, (uint64_t)(uintptr_t)stack + STACK_SIZE / 2);
         init.x[0] = (uint64_t)(uintptr_t)data;
         const TestProgram p = TEST_PROGRAM(lse2_unaligned);
-        int bad = run_jit(&m, &p, &init, &jit, NULL);
+        stop_at = (uint64_t)(uintptr_t)p.end;
+        int bad = run_jit(&m, &p, &init, &jit, trap_to_end);
+        if (!bad && faulted(modes[mode], &jit)) bad = 1;
         CHECK(!bad, "%s: the program did not run to the end (an alignment fault?)", modes[mode]);
         if (!bad) {
             CHECK(jit.x[4] == ld(before + 3, 8) && ld(data + 3, 8) == ld(before + 3, 8) + 5, "%s: LDADDAL +3", modes[mode]);
@@ -65,8 +86,11 @@ int main(void) {
         if (mode == 0) {
             const TestProgram c = TEST_PROGRAM(lse2_crossing);
             fill();
-            int crossed = run_jit(&m, &c, &init, &jit, NULL);
-            CHECK(crossed != 0, "%s: an access across 16 bytes ran instead of faulting", modes[mode]);
+            stop_at = (uint64_t)(uintptr_t)c.end;
+            int crossed = run_jit(&m, &c, &init, &jit, trap_to_end);
+            /* An alignment fault is a data abort (EC 0x25 at EL1) with DFSC 0x21. */
+            CHECK(crossed == 0 && (jit.esr_el1 >> 26) == 0x25 && (jit.esr_el1 & 0x3f) == 0x21,
+                  "%s: an access across 16 bytes did not take an alignment fault (ESR %llx)", modes[mode], (unsigned long long)jit.esr_el1);
         }
         printf("lse2 %-11s: %s\n", modes[mode], failures ? "FAIL" : "ok");
     }

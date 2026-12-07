@@ -71,6 +71,7 @@ class DiagnosticsRunner(private val context: Context) {
         // ---- Vulkan: both drivers ----
         val drivers = listOf("Qualcomm (system)" to null as String?) +
             (if (settings.bundledTurnip.isFile) listOf("Mesa Turnip (bundled)" to settings.bundledTurnip.path) else emptyList())
+        val vulkanApi = HashMap<String, Pair<String, Boolean>>()
         for ((label, icd) in drivers) {
             timed("Vulkan", label) {
                 val p = HostLimits.parse(NativeBridge.vulkanProbe(icd))
@@ -79,6 +80,7 @@ class DiagnosticsRunner(private val context: Context) {
                 else {
                     val api = dev.optString("api")
                     val ok12 = api.split('.').let { (it.getOrNull(0)?.toIntOrNull() ?: 0) > 1 || (it.getOrNull(1)?.toIntOrNull() ?: 0) >= 2 }
+                    vulkanApi[label] = api to ok12
                     Triple(if (ok12) Status.PASS else Status.FAIL,
                         "${dev.optString("name")} · Vulkan $api · ${dev.optString("driver_name")} ${dev.optString("driver_info")}" +
                             if (!ok12) " — the guest GPU engine needs Vulkan 1.2" else "", p)
@@ -87,9 +89,14 @@ class DiagnosticsRunner(private val context: Context) {
         }
 
         // ---- Metal -> SPIR-V -> this GPU ----
+        // The validator and a writable temporary folder, as the engine has them when a Mac runs.
+        NativeBridge.setGpuEnv(null, settings.llvmDis.takeIf { it.isFile }?.path, settings.spirvVal.takeIf { it.isFile }?.path, settings.gpuTmp.path)
         for ((label, icd) in drivers) {
             timed("Metal / GPU rendering", label) {
                 if (vmRunning) return@timed Triple(Status.SKIP, "a Mac is running (its GPU must not be shared with the test)", null)
+                // The engine needs Vulkan 1.2; a 1.1 driver is reported as such, not run into a crash.
+                val api = vulkanApi[label]
+                if (api != null && !api.second) return@timed Triple(Status.SKIP, "this driver offers Vulkan ${api.first}; the GPU engine needs 1.2 or newer", null)
                 val r = HostLimits.parse(NativeBridge.gpuSelftest(icd))
                 val passed = r.optInt("passed")
                 val of = r.optInt("of", 3)

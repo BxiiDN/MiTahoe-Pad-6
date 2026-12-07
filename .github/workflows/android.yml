@@ -197,6 +197,33 @@ jobs:
           name: llvm-dis-android
           path: out-llvm/*
 
+  spirv-val:
+    name: spirv-val for Android
+    runs-on: ubuntu-24.04
+    env:
+      SPIRV_SDK_TAG: vulkan-sdk-1.4.313.0
+    steps:
+      - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: out-spirv
+          key: spirv-val-${{ env.SPIRV_SDK_TAG }}-android29-${{ hashFiles('tools/build-spirv-val-android.sh') }}
+      - name: NDK
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          SDKM=$(ls -d $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "ndk;$NDK_VERSION" > /dev/null
+          sudo apt-get install -y ninja-build
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION WORK=$RUNNER_TEMP/spirv tools/build-spirv-val-android.sh "$SPIRV_SDK_TAG" out-spirv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spirv-val-android
+          path: out-spirv/*
+
   turnip:
     name: Mesa Turnip for Android
     runs-on: ubuntu-24.04
@@ -266,7 +293,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: clang
-        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev gdb
       - name: Build
         run: tools/build-engine-tests-linux.sh engine-tests
       - name: Run each suite
@@ -289,6 +316,9 @@ jobs:
           PY
           done
           exit $fail
+      - name: Where exc crashes (backtrace)
+        if: always()
+        run: timeout 120 gdb -q -batch -ex run -ex bt -ex "info registers pc" -ex "x/6i \$pc-8" --args ./engine-tests exc direct 2>&1 | tail -40 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -298,7 +328,7 @@ jobs:
   apk:
     name: APK (arm64-v8a)
     runs-on: ubuntu-24.04
-    needs: [host-tests, llvm-dis, turnip, slirp]
+    needs: [host-tests, llvm-dis, turnip, slirp, spirv-val]
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/cargo-target
       MITAHOE_REQUIRE_SLIRP: '1'
@@ -328,7 +358,7 @@ jobs:
       - name: Bundled GPU binaries (Turnip, llvm-dis)
         uses: actions/download-artifact@v4
         with:
-          pattern: '{turnip-android,llvm-dis-android}'
+          pattern: '{turnip-android,llvm-dis-android,spirv-val-android}'
           path: gpu-bin
           merge-multiple: true
       - name: Virtual NAT libraries (libslirp, GLib)
@@ -339,7 +369,7 @@ jobs:
       - name: Put them in the APK's native libraries
         run: |
           mkdir -p app/src/main/jniLibs/arm64-v8a
-          cp gpu-bin/libvulkan_freedreno.so gpu-bin/libllvmdis.so app/src/main/jniLibs/arm64-v8a/
+          cp gpu-bin/libvulkan_freedreno.so gpu-bin/libllvmdis.so gpu-bin/libspirvval.so app/src/main/jniLibs/arm64-v8a/
           cat gpu-bin/*-version.txt
       - uses: gradle/actions/setup-gradle@v4
       - name: Signing key

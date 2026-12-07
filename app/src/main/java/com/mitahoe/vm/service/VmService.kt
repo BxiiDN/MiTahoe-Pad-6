@@ -172,8 +172,8 @@ class VmService : Service() {
             // A microphone only with sound on and the permission granted; without it the guest gets none.
             NativeBridge.setAudioInput(vm.audio && vm.microphone &&
                 context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
-            val tmp = java.io.File(context.cacheDir, "metal2vulkan").apply { mkdirs() }
-            NativeBridge.setGpuEnv(s.driverPath(vm.gpuDriver), s.llvmDis.takeIf { it.isFile }?.path, tmp.path)
+            NativeBridge.setGpuEnv(s.driverPath(vm.gpuDriver), s.llvmDis.takeIf { it.isFile }?.path,
+                s.spirvVal.takeIf { it.isFile }?.path, s.gpuTmp.path)
         }
 
         fun perfModeCode(mode: String) = when (mode) { "powersave" -> 0; "performance" -> 2; else -> 1 }

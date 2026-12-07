@@ -43,6 +43,9 @@ class AppSettings(private val context: Context) {
     val bundledTurnip: java.io.File get() = java.io.File(nativeDir, "libvulkan_freedreno.so")
     /** The AIR bitcode disassembler metal2vulkan runs (LLVM, Apache-2.0 WITH LLVM-exception). */
     val llvmDis: java.io.File get() = java.io.File(nativeDir, "libllvmdis.so")
+    val spirvVal: java.io.File get() = java.io.File(nativeDir, "libspirvval.so")
+    /** Where metal2vulkan and pvg-vulkan keep temporary files and the Vulkan pipeline cache (kept between runs). */
+    val gpuTmp: java.io.File get() = java.io.File(context.cacheDir, "metal2vulkan").apply { mkdirs() }
 
     /** "turnip" (bundled), "system" (Qualcomm through libvulkan.so) or an imported driver's name. null: system. */
     fun driverPath(name: String): String? = when (name) {

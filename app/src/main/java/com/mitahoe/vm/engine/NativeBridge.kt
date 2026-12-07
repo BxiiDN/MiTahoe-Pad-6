@@ -88,7 +88,7 @@ object NativeBridge {
     @JvmStatic external fun audioProbe(input: Boolean, ms: Int): String
     /** 0 powersave (little cores), 1 balanced (big cores), 2 performance (big cores, highest priority). */
     @JvmStatic external fun setPerfMode(mode: Int)
-    @JvmStatic external fun setGpuEnv(icdPath: String?, llvmDisPath: String?, tmpDir: String?)
+    @JvmStatic external fun setGpuEnv(icdPath: String?, llvmDisPath: String?, spirvValPath: String?, tmpDir: String?)
 
     // Display (Vulkan swapchain on the Surface)
     @JvmStatic external fun setSurface(surface: Surface?, driverPath: String?, refreshHz: Int)
