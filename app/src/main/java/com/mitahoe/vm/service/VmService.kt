@@ -208,6 +208,13 @@ class VmService : Service() {
                             "done" -> { update { it.copy(task = "", runningVmId = null, exitReason = "macOS installed") }; break }
                             "failed" -> { update { it.copy(task = "", runningVmId = null, error = j.optString("error")) }; break }
                         }
+                        val pid = j.optInt("pid")
+                        if (pid > 0 && j.optString("state") in setOf("starting", "running") && !File("/proc/$pid").exists()) {
+                            update { it.copy(task = "", runningVmId = null,
+                                error = "The installer's process ended unexpectedly at restore step ${j.optInt("step")}. " +
+                                    "Diagnostics › Installer › Last install has its report.") }
+                            break
+                        }
                     }
                     if (System.currentTimeMillis() - last > 120_000) { // the installer process vanished (killed by Android)
                         update { it.copy(task = "", runningVmId = null, error = "The installer stopped responding; it may have been closed by Android. Start the install again.") }

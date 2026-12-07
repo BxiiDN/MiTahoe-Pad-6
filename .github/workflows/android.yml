@@ -316,12 +316,11 @@ jobs:
       - name: The same suites on a Snapdragon 870's instruction set (qemu, Cortex-A76 = Armv8.2 + RCpc + dotprod + fp16)
         # The runner's CPU (Armv9) has every newer instruction; the Pad 6's A77/A55 do not. Under qemu with the
         # A76 model (the A77's feature set) an instruction the tablet lacks is a SIGILL here too, with its pc and
-        # words (crash_report.c). qemu-user may not notice code rewritten through the JIT's second mapping, so a
-        # result here is a pointer, not a verdict: it does not fail the build.
+        # words (crash_report.c). It found the mem suite's LDAPUR/STLUR reference (0.3.2): a failure here fails the build.
         if: always()
-        continue-on-error: true
         run: |
           qemu-aarch64 --version | head -1
+          fail=0
           for t in classify operands jit_region jit mem mmu exc lse2 smp dt_fixup; do
             timeout 600 qemu-aarch64 -cpu cortex-a76 ./engine-tests $t > q-$t.json 2> q-$t.err || true
             python3 - "$t" <<'PY'
@@ -335,8 +334,10 @@ jobs:
               print(f"a76 {s['name']:10s} {s['result']:8s} {s['seconds']:.1f} s")
               if s["result"] != "pass":
                   print(s["log"][-3000:])
+                  open("a76-failed", "a").write(t + "\n")
           PY
           done
+          if [ -f a76-failed ]; then echo "::error::suites failing on the A76 model: $(tr '\n' ' ' < a76-failed)"; exit 1; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

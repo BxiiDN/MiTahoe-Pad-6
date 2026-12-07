@@ -19,6 +19,65 @@ DECLARE_PROGRAM(groups);
 DECLARE_PROGRAM(mmio);
 extern const char mem_programs_begin[], mem_programs_finish[];
 
+/* MiTahoe: the native reference of "atomics" holds LDAPUR/STLUR (Armv8.4 LRCPC2), which the Snapdragon 870's
+   A77/A55 lack, so the reference itself ended in SIGILL on the tablet. On such a host, while the reference runs
+   (and only then: the JIT's own code gets no help), those instructions are done here as the single-threaded
+   loads and stores they are. The JIT's result is still compared with the reference. */
+#if defined(__linux__) && defined(__aarch64__)
+#include <signal.h>
+#include <string.h>
+#include <sys/auxv.h>
+#include <ucontext.h>
+static struct sigaction rcpc2_prior;
+static unsigned long rcpc2_emulated;
+static void rcpc2_emulate(int sig, siginfo_t *si, void *ctx) {
+    ucontext_t *uc = ctx;
+    uint32_t insn = *(const uint32_t *)(uintptr_t)uc->uc_mcontext.pc;
+    unsigned size = insn >> 30, opc = (insn >> 22) & 3, rn = (insn >> 5) & 31, rt = insn & 31;
+    if ((insn & 0x3f200c00u) != 0x19000000u || (size == 3 && opc >= 2) || (size == 2 && opc == 3)) {
+        sigaction(SIGILL, &rcpc2_prior, NULL); /* not ours: the instruction runs again under the prior handler */
+        (void)sig, (void)si;
+        return;
+    }
+    int64_t imm = (int64_t)((int32_t)(insn << 11) >> 23); /* imm9, bits 20..12 */
+    uint64_t base = rn == 31 ? uc->uc_mcontext.sp : uc->uc_mcontext.regs[rn];
+    uint8_t *a = (uint8_t *)(uintptr_t)(base + (uint64_t)imm);
+    unsigned bytes = 1u << size;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if (opc == 0) { /* STLUR */
+        uint64_t v = rt == 31 ? 0 : uc->uc_mcontext.regs[rt];
+        memcpy(a, &v, bytes);
+    } else { /* LDAPUR (zero-extending), LDAPURS* (to 64 bits: opc 2, to 32 bits: opc 3) */
+        uint64_t v = 0;
+        memcpy(&v, a, bytes);
+        if (opc >= 2) {
+            int sh = 64 - 8 * (int)bytes;
+            v = (uint64_t)((int64_t)(v << sh) >> sh);
+            if (opc == 3) v &= 0xffffffffu;
+        }
+        if (rt != 31) uc->uc_mcontext.regs[rt] = v;
+    }
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    rcpc2_emulated++;
+    uc->uc_mcontext.pc += 4;
+}
+static void run_native_ref(const TestProgram *p, const HvCpu *init, HvCpu *out, void (*reset)(void)) {
+    if (getauxval(AT_HWCAP) & (1ul << 26)) { /* HWCAP_ILRCPC: the host runs them itself */
+        run_native(p, init, out, reset);
+        return;
+    }
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = rcpc2_emulate;
+    sa.sa_flags = SA_SIGINFO;
+    sigaction(SIGILL, &sa, &rcpc2_prior);
+    run_native(p, init, out, reset);
+    sigaction(SIGILL, &rcpc2_prior, NULL);
+}
+#else
+#define run_native_ref run_native
+#endif
+
 static const TestProgram programs[] = {
     TEST_PROGRAM(single), TEST_PROGRAM(stolen_mem), TEST_PROGRAM(pairs),   TEST_PROGRAM(simd_mem),
     TEST_PROGRAM(exclusive), TEST_PROGRAM(atomics),  TEST_PROGRAM(literal), TEST_PROGRAM(loops), TEST_PROGRAM(epilogue),
@@ -190,7 +249,7 @@ int main(void) {
             seed_cpu(&init, i + 11, (uint64_t)(uintptr_t)stack + STACK_SIZE / 2);
             init.x[0] = (uint64_t)(uintptr_t)data;
             data_seed = i + 3;
-            run_native(p, &init, &native, reset_data);
+            run_native_ref(p, &init, &native, reset_data);
             memcpy(native_data, data, DATA_SIZE);
             reset_data();
             m.stat_slow_mem = 0;
@@ -213,6 +272,9 @@ int main(void) {
     hv_machine_add_mmio(&m, 0x20000000, 0x1000, NULL, dev_read, dev_write, "test device");
     m.slow_mem = 0;
     failed += test_mmio(&m);
+#if defined(__linux__) && defined(__aarch64__)
+    if (rcpc2_emulated) printf("native reference: %lu LDAPUR/STLUR done in software (this CPU has no LRCPC2)\n", rcpc2_emulated);
+#endif
     printf("%zu programs x 4 modes + mmio, %d failures, %llu chained exits\n", count, failed,
            (unsigned long long)m.stats.chained);
     return failed != 0;

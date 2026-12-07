@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.3-alpha — 2026-12-07 (dari laporan Diagnostics ketiga)
+- Laporan ketiga: `exc`, `lse2` lulus di tablet; GPU Turnip lulus 3/3 (terjemahan, render, compute) di Adreno 650.
+- **Suite `mem` (SIGILL)**: bukan JIT. Referensi native program `atomics` berisi LDAPUR/STLUR (LRCPC2, Armv8.4)
+  yang tidak dimiliki A77/A55. Ditemukan di CI dengan menjalankan suite di qemu model Cortex-A76 (fitur sama dengan
+  A77): pc pada `stlur x27, [x14, #8]`. Di CPU tanpa LRCPC2 kini instruksi itu dikerjakan software hanya selama
+  referensi berjalan; hasil JIT tetap dibandingkan.
+- **CI**: semua suite engine juga dijalankan pada model Cortex-A76; kegagalan di sana menggagalkan build.
+- **Installer**: stderr proses installer langsung ke file (`install-last.log`), ditambah laporan sinyal fatal (pc,
+  instruksi di sekitar pc, register). Aplikasi langsung tahu bila proses installer mati (cek PID), tanpa menunggu
+  120 detik. Diagnostics › Last install menandai FAIL bila ada laporan crash.
+
 ## 0.3.2-alpha — 2026-12-07 (dari laporan Diagnostics kedua di Xiaomi Pad 6)
 - **JIT, x16/x17 (akar masalah suite `mem`, `exc`, `lse2`)**: simbol assembly `hv_enter`, `hv_helper_entry`,
   `hv_fp_enter`, `hv_fp_leave` (dan thunk lainnya) tidak bertipe fungsi, sehingga `-Bsymbolic-functions` tidak berlaku
