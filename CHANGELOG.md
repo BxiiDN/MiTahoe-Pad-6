@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.1-alpha — 2026-12-07 (perbaikan dari laporan Diagnostics pertama di Xiaomi Pad 6)
+- **JIT, x16/x17**: panggilan dari thunk JIT ke kode engine lewat stub PLT di Android menimpa x16/x17 guest (suite `mem`).
+  `libmitahoe.so` kini di-link dengan `-Bsymbolic-functions`.
+- **JIT, counter**: pembacaan CNTVCT/CNTPCT guest membaca commpage Darwin (tidak ada di Android/Linux) → SIGSEGV (suite
+  `exc`). Kini lewat helper. macOS membaca counter terus-menerus, jadi ini akan mematikan VM.
+- **JIT, LSE2**: akses acquire/release tak sejajar tidak lagi berputar selamanya di refill TLB.
+- **GPU**: `spirv-val` dibundel untuk Android; validator yang tidak ada tidak lagi dibaca sebagai "modul tidak valid"
+  (render/compute di Turnip gagal karena itu). Driver di bawah Vulkan 1.2 (Qualcomm 1.1 di Pad 6) dilewati dengan alasan.
+- **Suite `jit`**: program DIT diperiksa terhadap model di CPU tanpa DIT (A77/A55), bukan dijalankan native (SIGILL).
+- **Suite `lse2`**: kesalahan dilaporkan dengan ESR/FAR/ELR aslinya.
+- CI: 10/10 suite engine lulus di mesin ARM asli (arm64 Linux).
+
 ## 0.3.0-alpha — 2026-12-07 (pre-release eksperimental)
 ### Jaringan dan suara
 - **NAT virtual**: libslirp 4.9.1 + inti GLib dibangun untuk Android oleh CI dan dipakai `net_slirp.c` Henge. DNS guest

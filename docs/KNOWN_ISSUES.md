@@ -1,10 +1,10 @@
 # Masalah yang diketahui
 
-Terakhir diperbarui: 2026-12-07 · versi 0.3.0-alpha
+Terakhir diperbarui: 2026-12-07 · versi 0.3.1-alpha
 
 Status memakai empat tingkat: **diimplementasikan** (kode ada), **terkompilasi** (masuk APK), **lulus CI** (diuji otomatis di
 GitHub Actions: x86_64, arm64 Linux, atau Vulkan perangkat lunak lavapipe), **terbukti di perangkat** (Xiaomi Pad 6).
-Belum ada satu pun fitur yang terbukti di perangkat.
+Terbukti di Pad 6 (laporan Diagnostics 0.3.0): classify, operands, jit_region, mmu, smp, dt_fixup; Vulkan Turnip 1.3 di Adreno 650; AAudio speaker; DNS guest lewat resolver Android; penyimpanan (198/1016 MB/s, sparse, copy-on-write). Qualcomm Vulkan di Pad 6 hanya 1.1 (tidak cukup untuk engine GPU).
 
 1. **Boot macOS belum pernah diuji di Pad 6.** Semua di bawah ini menunggu laporan Diagnostics dari tablet.
 2. **Akselerasi GPU guest belum terbukti di Adreno 650.** Jalur Metal→Vulkan lulus CI di lavapipe; self-test GPU di aplikasi
@@ -34,6 +34,5 @@ Belum ada satu pun fitur yang terbukti di perangkat.
     diimplementasikan, tetapi efeknya pada FPS, suhu dan baterai belum diukur.
 13. **APK CI ditandatangani kunci debug sementara** sampai secret kunci rilis diset di repositori (lihat RELEASE_NOTES);
     memperbarui antar-build tanpa kunci itu perlu uninstall.
-14. **Suite `exc` (exception dan system register) crash** di runner arm64 Linux CI; suite lain lulus di sana. Belum diketahui
-    apakah ini lingkungan Linux atau bug engine — Diagnostics di tablet akan menunjukkan hasilnya di Android.
+14. Suite `exc` sudah lulus di arm64 Linux setelah perbaikan pembacaan counter (0.3.1); hasil di tablet menunggu laporan berikutnya.
 15. Shared folder dan clipboard memakai mekanisme Henge (butuh agen di guest); belum diuji.
