@@ -133,12 +133,14 @@ add_dependencies(engine zip)
 set(TESTS classify operands jit mem mmu exc jit_region dt_fixup)
 set(SELFTEST_SRC ${GEN}/harness.S ${GEN}/jit_programs.S ${GEN}/mem_programs.S ${GEN}/exc_programs.S
                  ${CMAKE_CURRENT_SOURCE_DIR}/selftest/lse2/lse2_programs.S ${CMAKE_CURRENT_SOURCE_DIR}/selftest/lse2/test_lse2_guest.c
+                 ${CMAKE_CURRENT_SOURCE_DIR}/selftest/code_cache/test_code_cache.c
                  ${GEN}/classify_cases.s ${GEN}/operand_cases.s)
 foreach(t ${TESTS})
     list(APPEND SELFTEST_SRC ${HENGE}/tests/test_${t}.c)
     set_source_files_properties(${HENGE}/tests/test_${t}.c PROPERTIES COMPILE_DEFINITIONS main=mitahoe_test_${t}_main)
 endforeach()
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/selftest/lse2/test_lse2_guest.c PROPERTIES COMPILE_DEFINITIONS main=mitahoe_test_lse2_main)
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/selftest/code_cache/test_code_cache.c PROPERTIES COMPILE_DEFINITIONS main=mitahoe_test_code_cache_main)
 add_library(selftest OBJECT ${SELFTEST_SRC})
 target_include_directories(selftest PRIVATE ${GEN} $<TARGET_PROPERTY:engine,INTERFACE_INCLUDE_DIRECTORIES>)
 target_compile_definitions(selftest PRIVATE MITAHOE_HOSTEMU)

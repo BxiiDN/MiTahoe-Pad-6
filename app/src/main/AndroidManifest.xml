@@ -12,7 +12,11 @@
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
+    <!-- allowNativeHeapPointerTagging: bionic puts a tag in the top byte of heap pointers (0xb4...). Henge treats
+         host addresses as guest physical addresses in places (its own tests map heap memory 1:1 into the guest);
+         a tagged one is out of the guest's address range (mem suite, MMU on: instruction abort at VBAR + 0x200). -->
     <application
+        android:allowNativeHeapPointerTagging="false"
         android:name=".MiTahoeApp"
         android:label="MiTahoe"
         android:icon="@mipmap/ic_launcher"

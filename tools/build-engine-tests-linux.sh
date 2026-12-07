@@ -35,6 +35,7 @@ objs+=("$B/enter_elf.o")
 objs+=("$B/lse2_programs.o")
 for t in classify operands jit mem mmu exc jit_region dt_fixup; do cc1 "$H/tests/test_$t.c" -Dmain=mitahoe_test_${t}_main; done
 cc1 "$S/selftest/lse2/test_lse2_guest.c" -Dmain=mitahoe_test_lse2_main
+cc1 "$S/selftest/code_cache/test_code_cache.c" -Dmain=mitahoe_test_code_cache_main
 cc1 "$S/native/selftest.c"
 $CC -std=gnu11 -O2 -w -c "$R/third_party/blocksruntime/runtime.c" -o "$B/br1.o"
 $CC -std=gnu11 -O2 -w -c "$R/third_party/blocksruntime/data.c" -o "$B/br2.o"

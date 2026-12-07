@@ -300,7 +300,7 @@ jobs:
         run: |
           lscpu | head -20
           fail=0
-          for t in classify operands jit_region jit mem mmu exc lse2 smp dt_fixup; do
+          for t in classify operands jit_region code_cache jit mem mmu exc lse2 smp dt_fixup; do
             ./engine-tests $t > r-$t.json || fail=1
             python3 - "$t" <<'PY'
           import json, sys
@@ -321,7 +321,7 @@ jobs:
         run: |
           qemu-aarch64 --version | head -1
           fail=0
-          for t in classify operands jit_region jit mem mmu exc lse2 smp dt_fixup; do
+          for t in classify operands jit_region code_cache jit mem mmu exc lse2 smp dt_fixup; do
             timeout 600 qemu-aarch64 -cpu cortex-a76 ./engine-tests $t > q-$t.json 2> q-$t.err || true
             python3 - "$t" <<'PY'
           import json, sys

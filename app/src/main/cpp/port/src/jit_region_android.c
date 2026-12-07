@@ -82,6 +82,10 @@ int hv_jit_region_open(HvJitRegion *region, size_t bytes) {
 }
 
 int hv_jit_region_attach(HvJitRegion *region, void *rx, void *rw, size_t bytes) {
+    /* The machine's own code cache comes here (henge_android_jit.c), not through hv_jit_region_open: without this
+       CTR_EL0 was never read, IDC/DIC stayed -1 (true), and no clean or invalidate ran. On the Pad 6 (IDC = DIC = 0)
+       the boot ROM's first translated block was then fetched as stale zeros: SIGILL on a valid instruction. */
+    read_ctr();
     memset(region, 0, sizeof *region);
     if (!rx || !rw || bytes < 4096) return -1;
     region->base = rx;
@@ -127,6 +131,7 @@ static void ic_lines(uint32_t *start, size_t words) {
 
 void hv_jit_finish2(HvJitRegion *region, uint32_t *a, size_t na, uint32_t *b, size_t nb) {
 #if defined(__aarch64__)
+    read_ctr(); /* whatever way the region was made */
     dc_lines(region, a, na);
     dc_lines(region, b, nb);
     __asm__ volatile("dsb ish" ::: "memory");
@@ -144,6 +149,7 @@ void hv_jit_finish(HvJitRegion *region, uint32_t *start, size_t words) {
 
 void hv_jit_finish_branch(HvJitRegion *region, uint32_t *word) {
 #if defined(__aarch64__)
+    read_ctr();
     /* The store first, then (where needed) the clean, then the line, without waiting for every CPU's cache. */
     if (!ctr_idc) {
         uintptr_t d = ((uintptr_t)word + (uintptr_t)region->rw_diff) & ~(uintptr_t)(dline - 1);

@@ -20,6 +20,9 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(__ANDROID__)
+#include <malloc.h>
+#endif
 
 void mitahoe_crash_report_install(void);
 
@@ -33,12 +36,14 @@ int mitahoe_test_jit_region_main(void);
 int mitahoe_test_dt_fixup_main(void);
 int mitahoe_test_lse2_main(void);
 int mitahoe_test_smp_main(void);
+int mitahoe_test_code_cache_main(void);
 
 typedef struct { const char *name, *what; int (*fn)(void); } Suite;
 static const Suite suites[] = {
     {"classify", "instruction classifier", mitahoe_test_classify_main},
     {"operands", "operand decoder", mitahoe_test_operands_main},
     {"jit_region", "JIT memory (W^X dual mapping, cache maintenance)", mitahoe_test_jit_region_main},
+    {"code_cache", "the machine's code cache: written, cleaned, invalidated, run (as a real VM does)", mitahoe_test_code_cache_main},
     {"jit", "translated blocks vs native (CPU)", mitahoe_test_jit_main},
     {"mem", "loads, stores, atomics (RAM)", mitahoe_test_mem_main},
     {"mmu", "guest MMU and TLB", mitahoe_test_mmu_main},
@@ -93,6 +98,10 @@ char *mitahoe_selftest_json(const char *which) {
             dup2(pipefd[1], 2);
             setvbuf(stdout, NULL, _IONBF, 0);
             mitahoe_crash_report_install(); /* a SIGILL/SIGSEGV says where (pc, instruction) in the report */
+#if defined(__ANDROID__) && defined(M_BIONIC_SET_HEAP_TAGGING_LEVEL)
+            /* Untagged heap pointers: the suites map heap memory into the guest at PA = host address. */
+            mallopt(M_BIONIC_SET_HEAP_TAGGING_LEVEL, M_HEAP_TAGGING_LEVEL_NONE);
+#endif
             /* A test keeps a whole HvCpu (megabytes of TLB) on its stack. */
             pthread_attr_t a;
             pthread_attr_init(&a);

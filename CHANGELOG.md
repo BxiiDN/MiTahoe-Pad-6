@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.4-alpha — 2026-12-07 (dari laporan Diagnostics keempat: laporan crash installer pertama)
+- **Installer mati di blok pertama boot ROM (SIGILL pada instruksi yang sah)**: code cache mesin sungguhan dibuat
+  lewat `hv_jit_region_attach`, yang tidak pernah membaca CTR_EL0. IDC/DIC tetap -1 (dibaca "true"), sehingga tidak
+  ada DC CVAU maupun IC IVAU. Snapdragon 870 (IDC = DIC = 0) lalu mengambil instruksi basi (nol) dari cache.
+  Laporan crash menunjukkan pc pada `ubfx`/`cmp` yang sah di rx+0x58/rx+0x80. Kini CTR_EL0 dibaca di semua jalur.
+  CI tidak bisa melihatnya (CPU server IDC = DIC = 1).
+- **Suite baru `code_cache`**: jalur yang sama dengan VM sungguhan (attach, tulis, finish, jalankan), 4096 fungsi di
+  tempat baru, 20000 tulis-ulang di satu tempat, dan 2000 tambalan cabang.
+- **Suite `mem` mode MMU on/EL0**: pointer heap Android bertag di byte teratas (0xb4…); program uji memetakan memori
+  heap 1:1 ke guest, sehingga alamatnya di luar jangkauan guest (instruction abort di VBAR+0x200). Tag pointer heap
+  dimatikan untuk aplikasi (`allowNativeHeapPointerTagging="false"`) dan di proses uji.
+
 ## 0.3.3-alpha — 2026-12-07 (dari laporan Diagnostics ketiga)
 - Laporan ketiga: `exc`, `lse2` lulus di tablet; GPU Turnip lulus 3/3 (terjemahan, render, compute) di Adreno 650.
 - **Suite `mem` (SIGILL)**: bukan JIT. Referensi native program `atomics` berisi LDAPUR/STLUR (LRCPC2, Armv8.4)

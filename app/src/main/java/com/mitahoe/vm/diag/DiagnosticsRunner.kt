@@ -57,9 +57,9 @@ class DiagnosticsRunner(private val context: Context) {
         }
 
         // ---- CPU, JIT, MMU, SMP, LSE2: the engine's own tests, each in a child process ----
-        val suites = listOf("classify", "operands", "jit_region", "jit", "mem", "mmu", "exc", "lse2", "smp", "dt_fixup")
+        val suites = listOf("classify", "operands", "jit_region", "code_cache", "jit", "mem", "mmu", "exc", "lse2", "smp", "dt_fixup")
         for (s in suites) {
-            val area = when (s) { "mmu" -> "MMU"; "smp" -> "SMP"; "jit", "jit_region", "classify", "operands" -> "JIT"; else -> "CPU" }
+            val area = when (s) { "mmu" -> "MMU"; "smp" -> "SMP"; "jit", "jit_region", "code_cache", "classify", "operands" -> "JIT"; else -> "CPU" }
             timed(area, s) {
                 val j = HostLimits.parse(NativeBridge.selfTest(s)).optJSONArray("suites")?.optJSONObject(0)
                     ?: return@timed Triple(Status.FAIL, "no result", null)
