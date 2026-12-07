@@ -114,6 +114,7 @@ static const char *cstr(JNIEnv *env, jstring s) { return s ? (*env)->GetStringUT
 static void cstr_release(JNIEnv *env, jstring s, const char *c) { if (s && c) (*env)->ReleaseStringUTFChars(env, s, c); }
 
 void mitahoe_crash_report_install(void);
+void mitahoe_crash_report_fd(int fd);
 
 /* The installer's process: stderr straight into a file (no pipe, no thread), so what Henge prints when the
    machine dies (host/vm.c on_ill: pc, registers, the translated code) is on disk before the process ends.
@@ -121,7 +122,9 @@ void mitahoe_crash_report_install(void);
 JNIEXPORT void JNICALL FN(setStderrFile)(JNIEnv *env, jclass cls, jstring path) {
     (void)cls;
     const char *p = cstr(env, path);
-    int fd = p ? open(p, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600) : -1;
+    /* emptied, then opened for appending: the app adds lines to the same file ([heartbeat], [step]) */
+    if (p) close(open(p, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600));
+    int fd = p ? open(p, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600) : -1;
     cstr_release(env, path, p);
     if (fd < 0) return;
     fflush(stderr);
@@ -140,6 +143,9 @@ JNIEXPORT void JNICALL FN(setLogFile)(JNIEnv *env, jclass cls, jstring path) {
     if (log_fd >= 0) close(log_fd);
     log_fd = p ? open(p, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600) : -1;
     cstr_release(env, path, p);
+    /* A fatal signal's report straight into the file: the pipe behind stderr dies with the process. */
+    mitahoe_crash_report_install();
+    mitahoe_crash_report_fd(log_fd);
 }
 
 JNIEXPORT jstring JNICALL FN(logTail)(JNIEnv *env, jclass cls, jint max) {
@@ -326,6 +332,8 @@ JNIEXPORT jstring JNICALL FN(vmResume)(JNIEnv *env, jclass cls, jstring rom, jst
     return rc == 0 ? NULL : (*env)->NewStringUTF(env, err);
 }
 
+static int display_describe(char *out, size_t cap);
+
 JNIEXPORT jstring JNICALL FN(vmStats)(JNIEnv *env, jclass cls) {
     (void)cls;
     MitahoePvgStats g;
@@ -355,6 +363,8 @@ JNIEXPORT jstring JNICALL FN(vmStats)(JNIEnv *env, jclass cls) {
                   mitahoe_net_built() ? "true" : "false", (unsigned long long)hv_net_tx_frames, (unsigned long long)hv_net_rx_frames,
                   (unsigned long long)dns_a, (unsigned long long)dns_h, (unsigned long long)dns_t);
     n += mitahoe_audio_describe(s + n, 4096 - (size_t)n - 2);
+    n += snprintf(s + n, 4096 - (size_t)n, ",\"display\":");
+    n += display_describe(s + n, 4096 - (size_t)n - 2);
     snprintf(s + n, 4096 - (size_t)n, "}");
     return jstr_free(env, s);
 }
@@ -543,52 +553,116 @@ JNIEXPORT void JNICALL FN(setGpuEnv)(JNIEnv *env, jclass cls, jstring icd, jstri
     cstr_release(env, icd, i), cstr_release(env, llvm_dis, l), cstr_release(env, spirv_val, v), cstr_release(env, tmp, t);
 }
 
-/* ---- Display: a Vulkan swapchain on the app's Surface ------------------------ */
+/* ---- Display: the Mac's screen on the app's Surface -------------------------------
+ * Three ways, tried in order, the first that works is kept:
+ *  1. a Vulkan swapchain through the system driver (Qualcomm). Its Vulkan 1.1 is too old for the guest GPU
+ *     engine but has VK_KHR_swapchain, which is all a presenter needs;
+ *  2. a Vulkan swapchain through the chosen driver (an imported Turnip built with Android WSI);
+ *  3. ANativeWindow_lock: a copy into the window's buffer by the CPU, which every Android device has.
+ *     The bundled Turnip is built headless (no VK_KHR_swapchain, no AHardwareBuffer), so before 0.3.6 the
+ *     presenter failed and nothing was shown.
+ * A GPU frame that has not changed is not presented again. Frames are counted by source: the guest GPU's scanout
+ * (WindowServer, through pvg-vulkan) or the boot framebuffer (iBoot and the kernel, before the GPU driver). */
 
 static pthread_t present_thread;
 static atomic_int present_run;
 static ANativeWindow *present_window;
 static char present_driver[512];
 static atomic_int present_hz = 60;
-static atomic_uint_fast64_t presented;
+static atomic_uint_fast64_t presented, presented_gpu, presented_boot, present_skipped;
 static char present_error[256];
+static char present_path[48] = "none";
+
+static int cpu_present(ANativeWindow *win, const uint8_t *bgra, int w, int h, int stride) {
+    static int gw, gh;
+    if (gw != w || gh != h) {
+        if (ANativeWindow_setBuffersGeometry(win, w, h, WINDOW_FORMAT_RGBA_8888) != 0) return -1;
+        gw = w, gh = h;
+    }
+    ANativeWindow_Buffer b;
+    if (ANativeWindow_lock(win, &b, NULL) != 0) return -1;
+    int rows = h < b.height ? h : b.height, cols = w < b.width ? w : b.width;
+    for (int y = 0; y < rows; y++) {
+        const uint32_t *src = (const uint32_t *)(bgra + (size_t)y * (size_t)stride);
+        uint32_t *dst = (uint32_t *)b.bits + (size_t)y * (size_t)b.stride;
+        for (int x = 0; x < cols; x++) { /* BGRA to RGBA: swap bytes 0 and 2 */
+            uint32_t v = src[x];
+            dst[x] = (v & 0xff00ff00u) | (v & 0xffu) << 16 | (v >> 16 & 0xffu);
+        }
+    }
+    return ANativeWindow_unlockAndPost(win);
+}
 
 static void *present_main(void *arg) {
     (void)arg;
-    char err[256] = "";
-    MtVkPresenter *p = mt_vk_presenter_create(present_driver[0] ? present_driver : NULL, present_window, 1, err, sizeof err);
-    if (!p) {
-        snprintf(present_error, sizeof present_error, "%s", err);
-        fprintf(stderr, "mitahoe: display: %s\n", err);
-        return NULL;
+    char err[256] = "", err2[256] = "";
+    MtVkPresenter *p = mt_vk_presenter_create(NULL, present_window, 1, err, sizeof err);
+    if (p) snprintf(present_path, sizeof present_path, "vulkan (system driver)");
+    if (!p && present_driver[0]) {
+        p = mt_vk_presenter_create(present_driver, present_window, 1, err2, sizeof err2);
+        if (p) snprintf(present_path, sizeof present_path, "vulkan (chosen driver)");
     }
-    present_error[0] = 0;
+    if (!p) {
+        snprintf(present_path, sizeof present_path, "cpu (ANativeWindow)");
+        snprintf(present_error, sizeof present_error, "Vulkan presenter: %s%s%s; using the CPU copy", err, err2[0] ? " / " : "", err2);
+        for (char *c = present_error; *c; c++) if (*c == '"' || *c == '\\' || *c < 0x20) *c = '\''; /* it goes into JSON */
+        fprintf(stderr, "mitahoe: display: %s\n", present_error);
+    } else {
+        present_error[0] = 0;
+    }
+    fprintf(stderr, "mitahoe: display: presenting with %s\n", present_path);
     uint8_t *packed = NULL;
     size_t packed_cap = 0;
+    uint64_t last_gpu = 0;
     while (atomic_load(&present_run)) {
-        const uint8_t *px = NULL;
-        int w = 0, h = 0, stride = 0;
-        int ok = henge_vm_boot_display(&px, &w, &h, &stride) == 0; /* iBoot's and the kernel's framebuffer, before the GPU driver */
-        if (ok && w > 0 && h > 0) {
-            const uint8_t *src = px;
-            if (stride != w * 4) {
-                size_t need = (size_t)w * (size_t)h * 4;
-                if (need > packed_cap) { free(packed); packed = malloc(need); packed_cap = packed ? need : 0; }
-                if (packed) {
-                    for (int y = 0; y < h; y++) memcpy(packed + (size_t)y * w * 4, px + (size_t)y * stride, (size_t)w * 4);
-                    src = packed;
+        uint64_t gpu = henge_vm_gpu_frames();
+        if (gpu && gpu == last_gpu) { /* the guest GPU drew nothing new */
+            atomic_fetch_add(&present_skipped, 1);
+        } else {
+            const uint8_t *px = NULL;
+            int w = 0, h = 0, stride = 0;
+            /* the guest GPU's newest scanout once it has drawn; before that iBoot's and the kernel's framebuffer */
+            if (henge_vm_boot_display(&px, &w, &h, &stride) == 0 && w > 0 && h > 0) {
+                int ok;
+                if (p) {
+                    const uint8_t *src = px;
+                    if (stride != w * 4) {
+                        size_t need = (size_t)w * (size_t)h * 4;
+                        if (need > packed_cap) { free(packed); packed = malloc(need); packed_cap = packed ? need : 0; }
+                        if (packed) {
+                            for (int y = 0; y < h; y++) memcpy(packed + (size_t)y * w * 4, px + (size_t)y * stride, (size_t)w * 4);
+                            src = packed;
+                        }
+                    }
+                    ok = src && mt_vk_presenter_present_bgra(p, src, (uint32_t)w, (uint32_t)h) == 0;
+                } else {
+                    ok = cpu_present(present_window, px, w, h, stride) == 0;
                 }
+                if (ok) {
+                    atomic_fetch_add(&presented, 1);
+                    atomic_fetch_add(gpu ? &presented_gpu : &presented_boot, 1);
+                    last_gpu = gpu;
+                }
+                henge_vm_free_display(px);
             }
-            if (src && mt_vk_presenter_present_bgra(p, src, (uint32_t)w, (uint32_t)h) == 0) atomic_fetch_add(&presented, 1);
-            henge_vm_free_display(px);
         }
         int hz = atomic_load(&present_hz);
         struct timespec ts = {0, 1000000000L / (hz > 0 ? hz : 60)};
         nanosleep(&ts, NULL);
     }
     free(packed);
-    mt_vk_presenter_destroy(p);
+    if (p) mt_vk_presenter_destroy(p);
     return NULL;
+}
+
+/* The display's half of the stats: how frames reach the Android Surface. */
+static int display_describe(char *out, size_t cap) {
+    return snprintf(out, cap,
+                    "{\"path\":\"%s\",\"surface_frames\":%llu,\"surface_frames_gpu\":%llu,\"surface_frames_boot\":%llu,"
+                    "\"unchanged_skipped\":%llu,\"error\":\"%s\"}",
+                    present_path, (unsigned long long)atomic_load(&presented), (unsigned long long)atomic_load(&presented_gpu),
+                    (unsigned long long)atomic_load(&presented_boot), (unsigned long long)atomic_load(&present_skipped),
+                    present_error);
 }
 
 JNIEXPORT void JNICALL FN(setSurface)(JNIEnv *env, jclass cls, jobject surface, jstring driver, jint hz) {

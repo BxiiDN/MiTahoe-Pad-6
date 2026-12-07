@@ -40,10 +40,11 @@ object Downloader {
             coroutineContext.ensureActive()
             try {
                 val have = if (part.exists()) part.length() else 0L
-                val conn = URL(url).openConnection() as HttpURLConnection
-                conn.connectTimeout = 20000
-                conn.readTimeout = 60000
-                if (have > 0) conn.setRequestProperty("Range", "bytes=$have-")
+                val conn = com.mitahoe.vm.data.AppleNet.openFollowing(url) {
+                    it.connectTimeout = 20000
+                    it.readTimeout = 60000
+                    if (have > 0) it.setRequestProperty("Range", "bytes=$have-")
+                }
                 val code = conn.responseCode
                 val start = when (code) {
                     206 -> have

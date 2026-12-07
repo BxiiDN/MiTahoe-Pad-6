@@ -363,6 +363,30 @@ fun SettingsScreen() {
             Text("JIT code cache: $jit MB (bigger: fewer retranslations; costs RAM)")
             Slider(jit.toFloat(), { jit = (it.toInt() / 64) * 64; s.jitCacheMb = jit }, valueRange = 128f..1024f)
         }
+        SectionCard("Memory and background") {
+            var backing by remember { mutableStateOf(s.ramBacking) }
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            Text("Guest RAM", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+            Text("Android ends a process that holds more memory than it can spare. Guest RAM kept in a file in app storage " +
+                "can be written out by the system instead. Auto uses the file when the guest's RAM does not fit in what is free.", color = Muted)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("auto" to "Auto", "file" to "Always a file", "memory" to "Always memory").forEach { (k, label) ->
+                    FilterChip(selected = backing == k, onClick = { backing = k; s.ramBacking = k }, label = { Text(label) })
+                }
+            }
+            val unrestricted = remember { mutableStateOf(com.mitahoe.vm.service.ProcessHealth.batteryUnrestricted(ctx)) }
+            Text(if (unrestricted.value) "Battery: unrestricted. Android will not stop MiTahoe for battery reasons."
+                else "Battery: optimised. HyperOS may stop a long install or a running Mac in the background.", color = Muted)
+            if (!unrestricted.value) OutlinedButton(onClick = {
+                runCatching {
+                    ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        android.net.Uri.parse("package:${ctx.packageName}")))
+                }.onFailure {
+                    ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.parse("package:${ctx.packageName}")))
+                }
+            }) { Text("Allow running in the background") }
+        }
         SectionCard("Display and input") {
             Row(verticalAlignment = Alignment.CenterVertically) { Switch(screenOn, { screenOn = it; s.keepScreenOn = it }); Text("  Keep the screen on while a Mac runs") }
             Row(verticalAlignment = Alignment.CenterVertically) { Switch(hud, { hud = it; s.showHud = it }); Text("  Show FPS / CPU / GPU overlay") }

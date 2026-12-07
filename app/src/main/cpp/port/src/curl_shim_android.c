@@ -240,6 +240,29 @@ static void fail_msg(Easy *e, const char *fmt, ...) {
     va_end(ap);
 }
 
+/* MiTahoe: when a DNS filter answers 0.0.0.0 for an Apple host (Private DNS, ad blockers), the app finds the
+   real address with DNS over HTTPS and passes it here as MITAHOE_HOSTS="host=ip,host=ip". Only the TCP connection
+   goes to that address: SNI, the Host header and the certificate check still use the host's own name, so a wrong
+   address fails the TLS check instead of being trusted. */
+static const char *host_override(const char *host, char *ip, size_t cap) {
+    const char *list = getenv("MITAHOE_HOSTS");
+    size_t hl = strlen(host);
+    while (list && *list) {
+        const char *eq = strchr(list, '='), *end = strchr(list, ',');
+        if (!end) end = list + strlen(list);
+        if (eq && eq < end && (size_t)(eq - list) == hl && !strncasecmp(list, host, hl)) {
+            size_t n = (size_t)(end - eq - 1);
+            if (n && n < cap) {
+                memcpy(ip, eq + 1, n);
+                ip[n] = 0;
+                return ip;
+            }
+        }
+        list = *end ? end + 1 : end;
+    }
+    return host;
+}
+
 static CURLcode perform_one(Easy *e, const char *url, char **location) {
     int tls;
     char host[256], port[8];
@@ -249,8 +272,10 @@ static CURLcode perform_one(Easy *e, const char *url, char **location) {
     Conn *k = calloc(1, sizeof *k);
     if (!k) return CURLE_COULDNT_CONNECT;
     mbedtls_net_init(&k->net);
-    if (mbedtls_net_connect(&k->net, host, port, MBEDTLS_NET_PROTO_TCP) != 0) {
-        fail_msg(e, "could not connect to %s:%s", host, port);
+    char ip[64];
+    const char *dial = host_override(host, ip, sizeof ip);
+    if (mbedtls_net_connect(&k->net, dial, port, MBEDTLS_NET_PROTO_TCP) != 0) {
+        fail_msg(e, "could not connect to %s:%s%s%s", host, port, dial != host ? " via " : "", dial != host ? dial : "");
         mbedtls_net_free(&k->net);
         free(k);
         return CURLE_COULDNT_CONNECT;

@@ -473,8 +473,5 @@ fun SnapshotDialog(vm: VmConfig, repo: VmRepository, onClose: () -> Unit) {
     }
 }
 
-/** idevicerestore's RESTORE_STEP_* and host/install.h. */
-private fun installStepName(step: Int) = when (step) {
-    0 -> "waiting for the Mac in DFU mode"; 1 -> "preparing"; 2 -> "copying the system"; 3 -> "verifying"
-    4 -> "firmware"; 100 -> "done"; 101 -> "failed"; else -> "step $step"
-}
+/** idevicerestore's RESTORE_STEP_* (InstallService.stepName). */
+private fun installStepName(step: Int) = com.mitahoe.vm.service.InstallService.stepName(step)

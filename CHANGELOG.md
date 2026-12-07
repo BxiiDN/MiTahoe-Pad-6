@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.3.6-alpha — 2026-12-07 (dari laporan keenam: installer berhenti tanpa kata di "restore image 20%")
+Terbukti di Pad 6 (0.3.5, menurut laporan pengguna): JIT, MMU, SMP, LSE2, exception, code cache lulus; Turnip
+3/3 (terjemahan, render, compute); restore melewati prepare dan sampai di langkah 7 (restore images) 20%.
+
+**Installer**
+- Log berhenti tanpa baris exit dan tanpa laporan crash: proses dihentikan dengan sinyal yang tak bisa ditangkap,
+  pola low-memory killer Android (2 GB guest RAM anonim, sekitar 2,3 GB tersedia). Kini:
+  - alasan kematian proses dari Android sendiri (`ApplicationExitInfo`: low memory, sinyal, kebijakan baterai),
+    tanpa ADB, di pesan error, di log (`[died]`) dan di Diagnostics;
+  - `[heartbeat]` tiap 30 detik (langkah, persen, blok, memori perangkat dan proses), `[step]` tiap pergantian
+    langkah, `[trim]`/`[low-memory]` saat Android meminta memori kembali, DNS, RAM, status baterai di awal;
+  - log sebelumnya disimpan (`install-prev.log`); pesan error memuat error terakhir idevicerestore (ASR, restored,
+    TSS); disk mesin tidak pernah dihapus.
+- **Guest RAM adaptif**: bila RAM guest + cadangan tidak muat di memori yang tersedia, RAM guest disimpan di file
+  (`HV_RAM_FILE` Henge) sehingga kernel bisa menulisnya keluar, bukan membunuh proses. Pengaturan: Auto, Always a file,
+  Always memory. Tombol untuk membebaskan MiTahoe dari optimasi baterai HyperOS.
+- Nama langkah sesuai idevicerestore (0–7); "restore image" adalah langkah 7.
+
+**Jaringan / katalog**
+- DNS yang menjawab 0.0.0.0 untuk host Apple terdeteksi; alamat asli dicari lewat DNS over HTTPS (1.1.1.1,
+  lalu 8.8.8.8). Koneksi tetap memakai nama host Apple untuk SNI dan pemeriksaan sertifikat, jadi alamat yang salah
+  gagal di TLS. Dipakai untuk katalog, unduhan IPSW, boot ROM, dan (lewat `MITAHOE_HOSTS`) permintaan tanda tangan
+  native ke gs.apple.com. Diagnostics: "Apple hosts in DNS" dan "Apple's catalog (macOS Tahoe)".
+
+**GPU / tampilan**
+- Turnip bawaan tidak punya `VK_KHR_swapchain`, sehingga presenter gagal dan tidak ada frame yang tampil. Presenter
+  kini memakai swapchain driver sistem (Qualcomm 1.1 cukup untuk menampilkan), lalu driver pilihan, lalu salinan CPU
+  lewat `ANativeWindow_lock`. Frame GPU yang tidak berubah tidak dikirim ulang.
+- Mesin bersetelan "system" memakai Turnip untuk engine GPU bila driver sistem di bawah Vulkan 1.2.
+- Diagnostics membedakan empat tingkat: 1 uji GPU sintetis, 2 eksekusi Metal guest, 3 frame WindowServer (scanout
+  guest), 4 frame di Surface Android (dari GPU guest vs framebuffer boot).
+
+**Laporan**
+- Log boot sendiri (`boot-last.log`, laporan sinyal fatal langsung ke file) dan statistik boot tiap 5 detik.
+- Ekspor Diagnostics memuat log install/boot (terakhir dan sebelumnya), alasan exit proses, memori, statistik boot.
+
 ## 0.3.5-alpha — 2026-12-07 (dari laporan Diagnostics kelima: boot ROM berjalan, restore dimulai)
 - Terbukti di Pad 6 (0.3.4): boot ROM berjalan (516.257 blok), Mac virtual masuk DFU, idevicerestore mengirim iBSS/iBEC,
   TSS Apple dijawab, ramdisk restore boot (xHCI, trackpad, AES). Restore berhenti di langkah 1 (prepare, 70%).

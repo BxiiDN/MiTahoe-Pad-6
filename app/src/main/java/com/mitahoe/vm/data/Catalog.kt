@@ -39,9 +39,8 @@ object Catalog {
 
     /** Reads Apple's catalog and returns the macOS 26 (Tahoe) restore images it lists. */
     fun fetchApple(): List<MacOSRelease> {
-        val conn = URL(MESU).openConnection() as HttpURLConnection
-        conn.connectTimeout = 15000
-        conn.readTimeout = 30000
+        // Through AppleNet: a DNS filter answering 0.0.0.0 for mesu.apple.com no longer hides the catalog.
+        val conn = AppleNet.openFollowing(MESU) { it.connectTimeout = 15000; it.readTimeout = 30000 }
         conn.inputStream.use { input ->
             val parser = Xml.newPullParser()
             parser.setInput(input, null)

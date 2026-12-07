@@ -19,6 +19,11 @@ class AppSettings(private val context: Context) {
         get() = prefs.getBoolean("logToFile", true)
         set(v) = prefs.edit().putBoolean("logToFile", v).apply()
     /** Pause the Mac while its screen is not shown (in memory: CPU, GPU and all, resumed when it is shown again). */
+    /** Guest RAM: "auto" (a file when it does not fit in available memory), "file" or "memory". */
+    var ramBacking: String
+        get() = prefs.getString("ramBacking", "auto") ?: "auto"
+        set(v) = prefs.edit().putString("ramBacking", v).apply()
+
     var pauseInBackground: Boolean
         get() = prefs.getBoolean("pauseInBackground", true)
         set(v) = prefs.edit().putBoolean("pauseInBackground", v).apply()
@@ -56,6 +61,29 @@ class AppSettings(private val context: Context) {
 
     /** The default: bundled Turnip (Vulkan 1.3 on Adreno 650) when present; Qualcomm's driver reports 1.1, below what the GPU path needs. */
     val defaultDriver: String get() = if (bundledTurnip.isFile) "turnip" else "system"
+
+    /**
+     * The driver a machine's GPU engine really uses. A machine set to "system" gets the bundled Turnip when the
+     * system driver is below Vulkan 1.2 (the Pad 6's Qualcomm driver reports 1.1.128): the GPU engine cannot run on
+     * it, so keeping it would leave the guest without a GPU. Qualcomm stays in use where it is new enough.
+     */
+    fun effectiveDriver(name: String): String {
+        if (name != "system" || !bundledTurnip.isFile) return name
+        return if (systemVulkanBelow12()) "turnip" else "system"
+    }
+
+    private fun systemVulkanBelow12(): Boolean = synchronized(AppSettings::class.java) {
+        cachedSystemBelow12 ?: runCatching {
+            val j = org.json.JSONObject(com.mitahoe.vm.engine.NativeBridge.vulkanProbe(null))
+            val api = j.optJSONArray("devices")?.optJSONObject(0)?.optString("api") ?: ""
+            val (maj, min) = api.split(".").let { (it.getOrNull(0)?.toIntOrNull() ?: 0) to (it.getOrNull(1)?.toIntOrNull() ?: 0) }
+            maj < 1 || (maj == 1 && min < 2)
+        }.getOrDefault(true).also { cachedSystemBelow12 = it }
+    }
+
+    companion object {
+        @Volatile private var cachedSystemBelow12: Boolean? = null
+    }
 
     val logFile: File get() = File(context.getExternalFilesDir(null) ?: context.filesDir, "mitahoe.log")
     val reportsDir: File get() = File(context.getExternalFilesDir(null) ?: context.filesDir, "reports").apply { mkdirs() }

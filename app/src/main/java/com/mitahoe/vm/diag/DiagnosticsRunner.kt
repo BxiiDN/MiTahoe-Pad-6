@@ -82,9 +82,16 @@ class DiagnosticsRunner(private val context: Context) {
                     val api = dev.optString("api")
                     val ok12 = api.split('.').let { (it.getOrNull(0)?.toIntOrNull() ?: 0) > 1 || (it.getOrNull(1)?.toIntOrNull() ?: 0) >= 2 }
                     vulkanApi[label] = api to ok12
-                    Triple(if (ok12) Status.PASS else Status.FAIL,
-                        "${dev.optString("name")} · Vulkan $api · ${dev.optString("driver_name")} ${dev.optString("driver_info")}" +
-                            if (!ok12) " — the guest GPU engine needs Vulkan 1.2" else "", p)
+                    val swapchain = dev.optJSONObject("extensions")?.optBoolean("VK_KHR_swapchain") == true
+                    // Below 1.2 a driver cannot run the guest GPU engine; with a swapchain it still shows the screen.
+                    val role = when {
+                        ok12 && swapchain -> "GPU engine and display"
+                        ok12 -> "GPU engine (no swapchain: the screen is shown by the system driver or a CPU copy)"
+                        swapchain -> "display only (the GPU engine needs Vulkan 1.2; Turnip runs it)"
+                        else -> "not usable"
+                    }
+                    Triple(if (ok12) Status.PASS else if (swapchain) Status.INFO else Status.FAIL,
+                        "${dev.optString("name")} · Vulkan $api · ${dev.optString("driver_name")} · used for: $role", p)
                 }
             }
         }
@@ -93,7 +100,7 @@ class DiagnosticsRunner(private val context: Context) {
         // The validator and a writable temporary folder, as the engine has them when a Mac runs.
         NativeBridge.setGpuEnv(null, settings.llvmDis.takeIf { it.isFile }?.path, settings.spirvVal.takeIf { it.isFile }?.path, settings.gpuTmp.path)
         for ((label, icd) in drivers) {
-            timed("Metal / GPU rendering", label) {
+            timed("GPU levels", "1 · Synthetic GPU test: $label") {
                 if (vmRunning) return@timed Triple(Status.SKIP, "a Mac is running (its GPU must not be shared with the test)", null)
                 // The engine needs Vulkan 1.2; a 1.1 driver is reported as such, not run into a crash.
                 val api = vulkanApi[label]
@@ -110,19 +117,104 @@ class DiagnosticsRunner(private val context: Context) {
             }
         }
 
-        // ---- The last install's engine log (written by InstallService's process) ----
+        // ---- The last install's log (InstallService's process writes it as it goes) ----
         timed("Installer", "Last install") {
             val f = com.mitahoe.vm.service.InstallService.lastLog(context)
             if (!f.isFile) Triple(Status.SKIP, "no install has run yet", null)
             else {
                 val text = f.readText()
-                val tail = text.takeLast(6000)
                 val lines = text.lines()
                 val crash = lines.firstOrNull { it.startsWith("[crash] signal") || it.startsWith("hengevm: signal") }
+                val died = lines.lastOrNull { it.startsWith("[died]") }
                 val exit = lines.lastOrNull { it.startsWith("[exit]") || it.startsWith("[error]") }
-                val st = if (crash != null) Status.FAIL else Status.INFO
-                Triple(st, crash?.let { "the installer's process died: $it" } ?: exit ?: "(still running, or the process ended without an exit line)", JSONObject().put("log_tail", tail).put("bytes", text.length)
+                val lastStep = lines.lastOrNull { it.startsWith("[step]") }
+                val lastBeat = lines.lastOrNull { it.startsWith("[heartbeat]") }
+                val errors = lines.filter { it.startsWith("ERROR") || it.contains("Unable to") || it.contains("Failed to") }.takeLast(8)
+                val st = when {
+                    crash != null || died != null -> Status.FAIL
+                    exit?.contains("step 100") == true -> Status.PASS
+                    exit != null -> Status.FAIL
+                    else -> Status.INFO
+                }
+                val head = crash?.let { "the installer's process crashed: $it" } ?: died?.removePrefix("[died] ")
+                    ?: exit ?: "still running, or ended without a word (see the exit reasons below) · last ${lastStep ?: "step unknown"}"
+                Triple(st, head, JSONObject().put("last_step", lastStep ?: "").put("last_heartbeat", lastBeat ?: "")
+                    .put("errors", JSONArray(errors)).put("log_tail", text.takeLast(8000)).put("bytes", text.length)
                     .put("modified", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", java.util.Locale.US).format(java.util.Date(f.lastModified()))))
+            }
+        }
+
+        // ---- How MiTahoe's processes ended (Android's own record, no ADB) ----
+        timed("System", "Process exits") {
+            val ex = com.mitahoe.vm.service.ProcessHealth.exitsJson(context)
+            val lowMem = (0 until ex.length()).count { ex.getJSONObject(it).optString("reason").startsWith("low memory") }
+            val first = if (ex.length() > 0) ex.getJSONObject(0) else null
+            Triple(if (lowMem > 0) Status.FAIL else Status.INFO,
+                if (first == null) "no exits recorded" else "latest: ${first.optString("process")} ${first.optString("reason")} at " +
+                    "${first.optString("time")} (RSS ${first.optLong("rss_mb")} MB); $lowMem of ${ex.length()} recent exits were low-memory kills",
+                JSONObject().put("exits", ex))
+        }
+        timed("System", "Memory") {
+            val m = com.mitahoe.vm.service.ProcessHealth.memory(context)
+            val safe = com.mitahoe.vm.service.ProcessHealth.safeGuestRamMb(context)
+            Triple(if (m.optBoolean("low_memory")) Status.FAIL else Status.INFO,
+                "${m.optLong("available_mb")} MB available of ${m.optLong("total_mb")} MB · guest RAM that fits now $safe MB · " +
+                    "guest RAM backing: ${settings.ramBacking} (auto: a file in app storage when it does not fit in memory)",
+                m.put("safe_guest_ram_mb", safe).put("ram_backing", settings.ramBacking))
+        }
+        timed("System", "Battery optimisation") {
+            val ok = com.mitahoe.vm.service.ProcessHealth.batteryUnrestricted(context)
+            Triple(if (ok) Status.PASS else Status.INFO,
+                if (ok) "unrestricted: Android will not stop MiTahoe for battery reasons"
+                else "optimised: HyperOS may stop a long install or a running Mac in the background (Settings > Apps > MiTahoe > Battery > No restrictions)",
+                null)
+        }
+
+        // ---- The GPU, level by level: what each counter proves ----
+        val live = vmRunning && NativeBridge.vmState() == NativeBridge.State.RUNNING
+        val bootStats = if (live) HostLimits.parse(NativeBridge.vmStats())
+            else runCatching { JSONObject(VmService.bootStatsFile(context).readText()) }.getOrNull()
+        val src = if (live) "the running Mac" else bootStats?.let { "the last boot (${it.optString("vm_state")})" }
+        val gs = bootStats?.optJSONObject("gpu")
+        val ds = bootStats?.optJSONObject("display")
+        timed("GPU levels", "2 · Guest Metal execution") {
+            if (gs == null) Triple(Status.SKIP, "no Mac has run since this version was installed (level 1, the synthetic test, is above)", null)
+            else {
+                val n = gs.optLong("metal_translated") + gs.optLong("draws") + gs.optLong("dispatches")
+                Triple(if (n > 0) Status.PASS else Status.INFO,
+                    "$src: ${gs.optLong("metal_translated")} Metal shaders translated, ${gs.optLong("shaders_compiled")} compiled, " +
+                        "${gs.optLong("submits")} submits, ${gs.optLong("draws")} draws, ${gs.optLong("dispatches")} dispatches, " +
+                        "device lost ${gs.optLong("device_lost")}" + if (n == 0L) " (macOS has not used the GPU yet: it does so from WindowServer on)" else "",
+                    gs)
+            }
+        }
+        timed("GPU levels", "3 · WindowServer frames (guest scanouts)") {
+            if (gs == null) Triple(Status.SKIP, "no Mac has run since this version was installed", null)
+            else Triple(if (gs.optLong("gpu_frames") > 0) Status.PASS else Status.INFO,
+                "$src: ${gs.optLong("gpu_frames")} frames the guest GPU drew for the display, ${gs.optLong("scanout_failures")} scanout failures, " +
+                    "${gs.optLong("irqs")} GPU interrupts", gs)
+        }
+        timed("GPU levels", "4 · Frames on the Android Surface") {
+            if (ds == null) Triple(Status.SKIP, "no Mac screen has been shown since this version was installed", null)
+            else Triple(if (ds.optLong("surface_frames_gpu") > 0) Status.PASS else Status.INFO,
+                "$src: ${ds.optLong("surface_frames_gpu")} guest-GPU frames and ${ds.optLong("surface_frames_boot")} boot-framebuffer frames " +
+                    "shown through ${ds.optString("path")}; ${ds.optLong("unchanged_skipped")} unchanged frames skipped" +
+                    ds.optString("error").let { if (it.isNotEmpty()) " · $it" else "" }, ds)
+        }
+
+        // ---- The last boot's log ----
+        timed("Boot", "Last boot") {
+            val f = VmService.bootLog(context)
+            if (!f.isFile) Triple(Status.SKIP, "no Mac has been started since this version was installed", null)
+            else {
+                val text = f.readText()
+                val lines = text.lines()
+                val crash = lines.firstOrNull { it.startsWith("[crash] signal") || it.startsWith("hengevm: signal") }
+                val panic = lines.firstOrNull { it.contains("panic(", ignoreCase = true) || it.contains("Kernel panic", ignoreCase = true) }
+                Triple(if (crash != null || panic != null) Status.FAIL else Status.INFO,
+                    crash ?: panic ?: "${lines.size} lines · last: ${lines.lastOrNull { it.isNotBlank() }?.take(200) ?: ""}",
+                    JSONObject().put("log_tail", text.takeLast(8000)).put("bytes", text.length)
+                        .put("stats", bootStats ?: JSONObject.NULL))
             }
         }
 
@@ -136,11 +228,26 @@ class DiagnosticsRunner(private val context: Context) {
                     if (bad.isEmpty()) "${ipsws.size} valid: ${ipsws.joinToString { it.name }}" else bad.joinToString("; "), null)
             }
         }
-        timed("Installer", "Apple's servers reachable") {
-            val c = URL("https://mesu.apple.com/assets/macos/com_apple_macOSIPSW/com_apple_macOSIPSW.xml").openConnection() as HttpURLConnection
-            c.requestMethod = "HEAD"; c.connectTimeout = 8000; c.readTimeout = 8000
-            val code = try { c.responseCode } finally { c.disconnect() }
-            Triple(if (code in 200..399) Status.PASS else Status.FAIL, "mesu.apple.com: HTTP $code", null)
+        timed("Installer", "Apple hosts in DNS") {
+            val rs = com.mitahoe.vm.data.AppleNet.HOSTS.map { com.mitahoe.vm.data.AppleNet.resolve(it, fresh = true) }
+            val blocked = rs.filter { it.blocked }
+            val dead = blocked.filter { it.doh.isEmpty() }
+            val st = when { blocked.isEmpty() -> Status.PASS; dead.isEmpty() -> Status.INFO; else -> Status.FAIL }
+            val head = when {
+                blocked.isEmpty() -> "all Apple hosts resolve normally"
+                dead.isEmpty() -> "the network's DNS blocks ${blocked.joinToString { it.host }} (answers 0.0.0.0, e.g. Private DNS or an " +
+                    "ad blocker); MiTahoe reaches them through DNS over HTTPS, with Apple's TLS certificate still checked"
+                else -> "the network's DNS blocks ${dead.joinToString { it.host }} and DNS over HTTPS failed too"
+            }
+            Triple(st, head, JSONObject().put("hosts", org.json.JSONArray(rs.map { it.describe() })))
+        }
+        timed("Installer", "Apple's catalog (macOS Tahoe)") {
+            val list = com.mitahoe.vm.data.Catalog.fetchApple()
+            val via = com.mitahoe.vm.data.AppleNet.resolve("mesu.apple.com").let { if (it.blocked) " (through DNS over HTTPS)" else "" }
+            Triple(if (list.isNotEmpty()) Status.PASS else Status.FAIL,
+                if (list.isNotEmpty()) "mesu.apple.com$via lists ${list.joinToString { "${it.name} ${it.version} (${it.build})" }}"
+                else "mesu.apple.com$via answered, but lists no macOS 26 restore image",
+                null)
         }
         timed("Installer", "Free space for an install") {
             val st = StatFs(context.filesDir.path)
@@ -231,8 +338,27 @@ class DiagnosticsRunner(private val context: Context) {
             .put("summary", JSONObject().apply { count.forEach { (k, v) -> put(k.name.lowercase(), v) } })
             .put("results", arr)
             .put("stats", HostLimits.parse(NativeBridge.vmStats()))
+            .put("memory", com.mitahoe.vm.service.ProcessHealth.memory(context))
+            .put("process_exits", com.mitahoe.vm.service.ProcessHealth.exitsJson(context))
+            .put("boot_stats", runCatching { JSONObject(VmService.bootStatsFile(context).readText()) }.getOrDefault(JSONObject()))
+            // The whole story without ADB: the last install's and boot's logs (their ends, as they can be long).
+            .put("logs", JSONObject()
+                .put("install_last", tailOf(com.mitahoe.vm.service.InstallService.lastLog(context), 400_000))
+                .put("install_prev", tailOf(File(context.filesDir, "install-prev.log"), 100_000))
+                .put("boot_last", tailOf(VmService.bootLog(context), 400_000))
+                .put("boot_prev", tailOf(File(context.filesDir, "boot-prev.log"), 100_000)))
             .put("log", NativeBridge.logTail(200000))
     }
+
+    private fun tailOf(f: File, max: Int): String = runCatching {
+        if (!f.isFile) "" else java.io.RandomAccessFile(f, "r").use { r ->
+            val start = maxOf(0L, r.length() - max)
+            r.seek(start)
+            val b = ByteArray((r.length() - start).toInt())
+            r.readFully(b)
+            String(b, Charsets.UTF_8)
+        }
+    }.getOrDefault("")
 
     private fun appVersion(): String = try {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"

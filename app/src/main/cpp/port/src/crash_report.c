@@ -11,7 +11,11 @@
 #include <ucontext.h>
 #include <unistd.h>
 
-static void put(const char *s) { (void)!write(2, s, strlen(s)); }
+static volatile int crash_fd = 2;
+static void put(const char *s) { (void)!write(crash_fd, s, strlen(s)); }
+
+/* Where the report goes: stderr by default; the app's log file when stderr is a pipe a dying process cannot drain. */
+void mitahoe_crash_report_fd(int fd) { crash_fd = fd >= 0 ? fd : 2; }
 static void hex(uint64_t v) {
     char b[19] = "0x";
     int n = 2;

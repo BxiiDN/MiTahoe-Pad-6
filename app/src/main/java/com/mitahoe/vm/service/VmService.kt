@@ -144,10 +144,11 @@ class VmService : Service() {
             var last = "no answer"
             repeat(3) { attempt ->
                 try {
-                    val c = URL(NativeBridge.bootromUrl()).openConnection() as HttpURLConnection
-                    c.setRequestProperty("Range", "bytes=$off-${off + len - 1}")
-                    c.connectTimeout = 20000
-                    c.readTimeout = 60000
+                    val c = com.mitahoe.vm.data.AppleNet.openFollowing(NativeBridge.bootromUrl()) {
+                        it.setRequestProperty("Range", "bytes=$off-${off + len - 1}")
+                        it.connectTimeout = 20000
+                        it.readTimeout = 60000
+                    }
                     if (c.responseCode != 206) { last = "HTTP ${c.responseCode}"; return@repeat }
                     val block = c.inputStream.use { it.readBytes() }
                     if (block.size != len) { last = "${block.size} bytes"; return@repeat }
@@ -175,7 +176,7 @@ class VmService : Service() {
             // A microphone only with sound on and the permission granted; without it the guest gets none.
             NativeBridge.setAudioInput(vm.audio && vm.microphone &&
                 context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
-            NativeBridge.setGpuEnv(s.driverPath(vm.gpuDriver), s.llvmDis.takeIf { it.isFile }?.path,
+            NativeBridge.setGpuEnv(s.driverPath(s.effectiveDriver(vm.gpuDriver)), s.llvmDis.takeIf { it.isFile }?.path,
                 s.spirvVal.takeIf { it.isFile }?.path, s.gpuTmp.path)
         }
 
@@ -210,9 +211,18 @@ class VmService : Service() {
                         }
                         val pid = j.optInt("pid")
                         if (pid > 0 && j.optString("state") in setOf("starting", "running") && !File("/proc/$pid").exists()) {
+                            // Android records why (low memory, a signal, battery policy) a moment after the process goes.
+                            var why: String? = null
+                            repeat(10) { if (why == null) { delay(300); why = ProcessHealth.exitOf(context, pid) } }
+                            val step = j.optInt("step")
+                            val line = "\n[died] the installer's process ended at step $step (${InstallService.stepName(step)}, " +
+                                "${(j.optDouble("progress") * 100).toInt()}%): ${why ?: "Android recorded no reason"} · " +
+                                "now ${ProcessHealth.memoryLine(context)}\n"
+                            runCatching { InstallService.lastLog(context).appendText(line) }
                             update { it.copy(task = "", runningVmId = null,
-                                error = "The installer's process ended unexpectedly at restore step ${j.optInt("step")}. " +
-                                    "Diagnostics › Installer › Last install has its report.") }
+                                error = "The installer's process ended at restore step $step (${InstallService.stepName(step)}): " +
+                                    "${why ?: "no reason recorded"}. Your machine's disk is kept; Install again starts over. " +
+                                    "Diagnostics › Installer › Last install has the full log.") }
                             break
                         }
                     }
@@ -234,12 +244,21 @@ class VmService : Service() {
                 try {
                     val rom = ensureBootRom(settings)
                     prepareEngine(context, vm)
+                    // This boot's log (the previous one kept as boot-prev.log): the kernel's and Henge's output, and a
+                    // fatal signal's report, written as they come, for Diagnostics' export.
+                    val log = bootLog(context)
+                    if (log.isFile) log.copyTo(File(context.filesDir, "boot-prev.log"), overwrite = true)
+                    log.writeText("[start] ${vm.name} · macOS ${vm.macosVersion} · ${vm.cpus} CPUs · GPU driver ${vm.gpuDriver}\n" +
+                        "[memory] ${ProcessHealth.memoryLine(context)}\n")
+                    NativeBridge.setLogFile(log.path)
+                    val ram = ramFor(context, vm)
+                    log.appendText("[ram] ${ProcessHealth.configureRamBacking(context, ram)}\n")
                     val saved = repo.savedState(vm)
                     val err = if (saved.isFile) {
                         NativeBridge.vmResume(rom.path, repo.disk(vm).path, repo.aux(vm).path, vm.ecid, vm.seed,
-                            ramFor(context, vm), vm.cpus, saved.path, vm.id).also { if (it == null) saved.delete() }
+                            ram, vm.cpus, saved.path, vm.id).also { if (it == null) saved.delete() }
                     } else {
-                        NativeBridge.vmBoot(rom.path, repo.disk(vm).path, repo.aux(vm).path, vm.ecid, vm.seed, ramFor(context, vm), vm.cpus)
+                        NativeBridge.vmBoot(rom.path, repo.disk(vm).path, repo.aux(vm).path, vm.ecid, vm.seed, ram, vm.cpus)
                     }
                     if (err != null) throw IllegalStateException(err)
                     watch(context, vm, installing = false)
@@ -253,14 +272,17 @@ class VmService : Service() {
         private fun watch(context: Context, vm: VmConfig, installing: Boolean) {
             monitorJob?.cancel()
             monitorJob = scope.launch {
+                var tick = 0
                 while (true) {
                     val st = NativeBridge.vmState()
                     val p = NativeBridge.installProgress()
                     update { it.copy(state = st, installStep = p[0].toInt(), installProgress = p[1]) }
                     if (st == NativeBridge.State.STOPPED || st == NativeBridge.State.IDLE) break
+                    if (++tick % 10 == 0) saveBootStats(context, "running") // every 5 s: what the last moments looked like
                     delay(500)
                 }
                 val reason = NativeBridge.vmExitReason()
+                saveBootStats(context, "stopped: $reason")
                 if (installing) {
                     // host/install.h: step 100 is HV_INSTALL_DONE, 101 HV_INSTALL_FAILED.
                     val step = NativeBridge.installProgress()[0].toInt()
@@ -269,6 +291,20 @@ class VmService : Service() {
                 }
                 update { it.copy(task = "", runningVmId = null, exitReason = reason) }
                 background(context)
+            }
+        }
+
+        fun bootLog(context: Context) = File(context.filesDir, "boot-last.log")
+        fun bootStatsFile(context: Context) = File(context.filesDir, "boot-last-stats.json")
+
+        /** The running machine's counters (CPU, GPU pipeline, display, memory), kept for Diagnostics after it stops. */
+        fun saveBootStats(context: Context, state: String) {
+            runCatching {
+                val j = org.json.JSONObject(NativeBridge.vmStats())
+                j.put("vm_state", state).put("at", System.currentTimeMillis()).put("memory", ProcessHealth.memory(context))
+                val tmp = File(bootStatsFile(context).path + ".tmp")
+                tmp.writeText(j.toString())
+                tmp.renameTo(bootStatsFile(context))
             }
         }
 
